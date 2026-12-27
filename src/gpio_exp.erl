@@ -18,15 +18,20 @@
 %% SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
 %%
 
-{application, avm_io_expander, [
-    {description, "An AtomVM application"},
-    {vsn, "0.1.0"},
-    {registered, []},
-    {applications, [
-        kernel, stdlib
-    ]},
-    {env, []},
-    {modules, []},
-    {licenses, ["Apache-2.0"]},
-    {links, []}
-]}.
+-module(gpio_exp).
+
+-moduledoc """
+The entry point of the library's image.
+
+A library on AtomVM has no application of its own: the one `start/0` an image runs belongs
+to the application that packs the library in. This module is the entry point of the
+library's own image, so that Packbeam finds one.
+""".
+-export([start/0]).
+
+-doc """
+The entrypoint of the packed image; a library starts nothing and answers `ok`.
+""".
+-spec start() -> ok.
+start() ->
+    ok.
