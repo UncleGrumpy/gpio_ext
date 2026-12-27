@@ -17,9 +17,16 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
 %%
--module(avm_io_expander).
 
--export([start/0]).
-
-start() ->
-    ok.
+{application, gpio_exp, [
+    {description, "IO expander drivers for AtomVM boards with I2C"},
+    {vsn, "0.1.0"},
+    {registered, []},
+    {applications, [
+        kernel, stdlib
+    ]},
+    {env, []},
+    {modules, []},
+    {licenses, ["Apache-2.0"]},
+    {links, []}
+]}.
