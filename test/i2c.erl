@@ -84,6 +84,7 @@
     fail/3,
     clear_errors/0,
     set_open_result/1,
+    set_open_result/2,
     on_close/1,
     set_nif_available/1,
     opened/0,
@@ -106,14 +107,20 @@
 -spec open([term()]) -> term().
 open(Params) ->
     log(open, [Params]),
-    case lookup(open_result) of
-        undefined ->
+    case ets:lookup(?TABLE, open_result) of
+        [{_, Result}] ->
+            raise(Result);
+        [{_, Result, 1}] ->
+            true = ets:delete(?TABLE, open_result),
+            raise(Result);
+        [{_, Result, Times}] ->
+            true = ets:update_element(?TABLE, open_result, {3, Times - 1}),
+            raise(Result);
+        [] ->
             case proplists:get_value(use_nif, Params) of
                 true -> ?MODULE:open_nif(Params);
                 _ -> open_with_port_driver(Params)
-            end;
-        Result ->
-            raise(Result)
+            end
     end.
 
 -spec close(term()) -> ok | {error, term()}.
@@ -300,6 +307,14 @@ set_open_result(undefined) ->
     ok;
 set_open_result(Result) ->
     true = ets:insert(?TABLE, {open_result, Result}),
+    ok.
+
+%% What `open/1` returns instead of a bus handle for the first `Times` opens, after
+%% which opens work as they would. Keyed apart from `set_open_result/1`; `reset/0`
+%% clears both.
+-spec set_open_result(term(), pos_integer()) -> ok.
+set_open_result(Result, Times) ->
+    true = ets:insert(?TABLE, {open_result, Result, Times}),
     ok.
 
 %% Makes every close of a bus report `{i2c_closed, Bus}` to `Pid`, until the
