@@ -65,6 +65,7 @@ answer, per pin: an output left floating, a shadow lost to a restart, a pin the 
 read at all. The device state machine passes such an answer on as it is; it decides
 nothing about single pins.
 """.
+-export([fold_pins/3]).
 -export_type([direction/0, env/0, level/0, pin/0, polarity/0, pull/0, state/0]).
 
 -doc """
@@ -218,3 +219,20 @@ Makes every pin of `Pins` invert, or stop inverting, the levels it reads.
 """.
 -callback set_polarity(Pins :: [pin()], P :: polarity(), State :: state()) ->
     {ok, NewState :: state()} | {error, Reason :: term()}.
+
+-doc """
+Sets or clears every pin of `Pins` in `Word` to `Value`, and answers the new word.
+
+It is the read-modify-write bit fold every driver that changes some pins of a word
+shares: `0` clears the pins' bits and `1` sets them, every other bit untouched.
+""".
+-spec fold_pins([non_neg_integer()], 0 | 1, non_neg_integer()) -> non_neg_integer().
+fold_pins(Pins, Value, Word) ->
+    lists:foldl(
+        fun
+            (Pin, Acc) when Value =:= 0 -> Acc band bnot (1 bsl Pin);
+            (Pin, Acc) -> Acc bor (1 bsl Pin)
+        end,
+        Word,
+        Pins
+    ).
