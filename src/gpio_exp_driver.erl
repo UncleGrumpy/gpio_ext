@@ -31,7 +31,8 @@ inversions, and to drive pins, and to change directions, pulls and polarity inve
 Everything the device process adds around that - the supervision, the tracked and unknown
 states, the name the expander is called by - is the same for every IC, so a new IC is a
 new driver module, one line in the registry of `m:gpio_exp_config`, and nothing
-else.
+else. The device checks a driver's exports with `check/1` of this module before its first
+call.
 
 A driver:
 
@@ -65,7 +66,8 @@ answer, per pin: an output left floating, a shadow lost to a restart, a pin the 
 read at all. The device state machine passes such an answer on as it is; it decides
 nothing about single pins.
 """.
--export([fold_pins/3]).
+%% Functions called from external modules
+-export([check/1, fold_pins/3]).
 -export_type([direction/0, env/0, level/0, pin/0, polarity/0, pull/0, state/0]).
 
 -doc """
@@ -219,6 +221,29 @@ Makes every pin of `Pins` invert, or stop inverting, the levels it reads.
 """.
 -callback set_polarity(Pins :: [pin()], P :: polarity(), State :: state()) ->
     {ok, NewState :: state()} | {error, Reason :: term()}.
+
+-doc """
+Checks that `Driver` exports every callback of the behaviour.
+
+Answers `ok` when it does, and `{error, {bad_driver, Driver, Missing}}` with the
+callbacks it lacks otherwise. The device state machine asks this before it calls a
+driver, so a driver that lacks a callback is refused as `{error, {unavailable,
+{bad_driver, ...}}}` instead of failing with an `undef` error at its first use. The
+question names this module, which is what keeps a behaviour module - a module no
+other module calls a function of - in an image Packbeam prunes.
+""".
+-spec check(Driver :: module()) -> ok | {error, {bad_driver, module(), [{atom(), arity()}]}}.
+check(Driver) ->
+    code:ensure_loaded(Driver),
+    Missing = [
+        {F, A}
+     || {F, A} <- ?MODULE:behaviour_info(callbacks),
+        not erlang:function_exported(Driver, F, A)
+    ],
+    case Missing of
+        [] -> ok;
+        Missing -> {error, {bad_driver, Driver, Missing}}
+    end.
 
 -doc """
 Sets or clears every pin of `Pins` in `Word` to `Value`, and answers the new word.

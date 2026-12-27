@@ -95,6 +95,21 @@ drivers_test_() ->
      || Module <- driver_modules()
     ].
 
+-spec check_test_() -> [tuple()].
+check_test_() ->
+    [
+        {"the check of " ++ atom_to_list(Module) ++ " answers ok", fun() ->
+            ok = gpio_exp_driver:check(Module)
+        end}
+     || Module <- driver_modules()
+    ] ++
+        [
+            {"the check refuses a driver that lacks a callback", fun() ->
+                {error, {bad_driver, lame_driver, [{set_polarity, 3}]}} =
+                    gpio_exp_driver:check(lame_driver)
+            end}
+        ].
+
 -spec driver_modules_test() -> ok.
 driver_modules_test() ->
     ?assert(is_list(driver_modules())).
