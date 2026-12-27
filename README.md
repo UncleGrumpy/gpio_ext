@@ -5,7 +5,8 @@
 -->
 # avm_io_expander
 
-IO Expander support for AtomVM. Supporting common IO expanders found on ESP32
+IO Expander support for AtomVM. 
+Supporting common IO expanders found on ESP32
 and other AtomVM supported boards with I2C support.
 
 ## Build and flash
