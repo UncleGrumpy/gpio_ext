@@ -371,14 +371,14 @@ dispatch(Bus, _Nif, _Args, Request) ->
 -spec open_with_port_driver([term()]) -> term().
 open_with_port_driver(Params) ->
     validate(port, Params),
-    Bus = {i2c_port, erlang:unique_integer([monotonic])},
+    Bus = {i2c_port, erlang:unique_integer([monotonic]), make_ref()},
     true = ets:insert_new(?TABLE, {{open, Bus}, {port, Params}}),
     Bus.
 
 %% Runs a call through the port driver, as `port:call/2` does: a port that is
 %% gone answers `{error, noproc}`, and a term that is no port raises `badarg`.
 -spec port_call(term(), term()) -> term().
-port_call({i2c_port, _} = Bus, Request) ->
+port_call({i2c_port, _, _} = Bus, Request) ->
     case kind(Bus) of
         port -> handle(Bus, Request);
         _ -> {error, noproc}
