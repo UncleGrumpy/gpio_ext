@@ -236,6 +236,22 @@ nothing and `undefined` where no map names it. A feature the IC does not have an
 `{error, unsupported}`. The errors of every call are the table in the module doc of
 `src/gpio_exp.erl`.
 
+## Examples
+
+Under `examples/`, one rebar3 project per driver family; each has its own README
+with the wiring and its sources.
+
+| Example | IC | Board or wiring | What it shows |
+| --- | --- | --- | --- |
+| `pca9554_led` | PCA9554A | breakout, `16#38` | `write/3`, `read/2`, `get_direction/2` |
+| `pca9555_walk` | PCA9555 | breakout, `16#20`, 16 LEDs | `write/2` walking one bit |
+| `mcp23017_banks` | MCP23017 | breakout, `16#20` | bank directions, pull-ups, polarity inversion |
+| `pcf8574_keys` | PCF8574 | breakout, `16#20`, 7 buttons + LED | the quasi-bidirectional port |
+| `pi4io_tab5` | PI4IOE5V6408 | `tab5`, `16#43` and `16#44` | `report/1` of both, `function/2`, one input read |
+| `aw9523b_leds` | AW9523B | breakout, `16#58`, LEDs on P0 | GPIO drive only, LED mode not yet |
+| `ch32v003_cam` | CH32V003 | `waveshare_s3_cam`, `16#24` | the two named pins driven, `report/1` |
+| `ch422g_outputs` | CH422G | breakout, `16#24` | output pins driven, inputs read, pins 8..11 output-only |
+
 ## Including it in your application
 
 ```erlang
@@ -280,7 +296,6 @@ stand-ins in `test/`; no test reaches hardware.
 - configuring the 74HC138's enable pins and the 74HC165's `clk_inh`
 - the PWM and ADC commands of the CH32V003's firmware
 - the LED mode and dimming registers of the AW9523B
-- example applications
 - one bus per device, where a tree has one bus today
 - restarting one device alone, without its supervisor restarting it at once
 
