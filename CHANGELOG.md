@@ -24,6 +24,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     * `ch422g` for the WCH CH422G of the Waveshare ESP32-S3 display boards
     * `tca8418` for the TI TCA8418 keypad scan IC and GPIO expander, the keyboard controller of
       the M5Stack Cardputer Adv
+- drivers for the GPIO-driven chips, over the built-in `gpio` module on the lines the
+  configuration names:
+    * `hc595` for the TI SN74HC595, 74HCT595 and TPIC6B595
+    * `hc164` for the TI SN74HC164 and 74HCT164
+    * `hc165` for the TI SN74HC165 and 74HCT165, with chains through `chips`
+    * `hc4051` and `hc4067` in one module, the common line read as a digital GPIO
+    * `hc138` for the 3-to-8 decoder, one output low, for keyboard matrices and the like
+- `include/pin_function_map.hrl`: the boards of the header, `tab5`, `tlora_pager` and
+  `waveshare_s3_cam`, with their verified pin functions, `none` and `undefined`, and the `board`
+  and `pin_functions` configuration keys
+- the `gpio` transport key, the `lines` and `chips` expander keys, and mixed trees of I2C and
+  GPIO-driven expanders
 - the configuration parser and registry of `gpio_exp_config`: the configuration map
   validated once into records, the per-IC defaults of pins, addresses and initial bitmaps, and the
   registry that maps each `ic` atom to its driver module so a pruned AtomVM image keeps every
@@ -41,5 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `digital_read/2`), `write/2,3` for the drives, `set_direction`/`get_direction`,
   `set_pin_pull`/`get_pull` (`floating` accepted for `none`), and `set_active`/`get_active`
   (`high`/`low`, the polarity register's meaning)
-- the eunit test suite, which runs on the host against the stand-in `test/i2c.erl`, with the
+- `boards/0`, `report/1`, `function/1` and `function/2`: the board atoms, the state and function
+  of every pin of one expander, and one pin's function or every pin's function
+- the eunit test suite, which runs on the host against the stand-ins `test/i2c.erl` and
+  `test/gpio.erl`, with the
   documentation test that holds every module to a module doc and a doc string on every export

@@ -5,8 +5,8 @@
 -->
 # `gpio_exp`
 
-I2C IO expander drivers for AtomVM: one configuration map starts every expander of a board, and
-the pins of each are read and set by name, from plain Erlang.
+IO expander drivers for AtomVM, over I2C and over GPIO lines: one configuration map starts every
+expander of a board, and the pins of each are read and set by name, from plain Erlang.
 
 ## Supported IO expanders
 
@@ -15,6 +15,12 @@ the pins of each are read and set by name, from plain Erlang.
 | `aw9523b` | Awinic AW9523B | 16 | `16#58..16#5B` | yes |
 | `ch32v003` | WCH CH32V003 with Waveshare's expander firmware | 8 | `16#24`, fixed | no |
 | `ch422g` | WCH CH422G | 12 | `16#24`, fixed | no |
+| `hc138` | TI SN74HC138 and the family's 3-to-8 decoders | 8 | GPIO lines, no addresses | no |
+| `hc164` | TI SN74HC164, 74HCT164 | 8 | GPIO lines, no addresses | no |
+| `hc165` | TI SN74HC165, 74HCT165 | 8 | GPIO lines, no addresses | inputs only |
+| `hc4051` | onsemi/TI 74HC4051, CD74HC4051, HCT, 4000-family equivalents | 8 | GPIO lines, no addresses | inputs only |
+| `hc4067` | TI CD74HC4067, onsemi MC14067B, HEF4067B | 16 | GPIO lines, no addresses | inputs only |
+| `hc595` | TI SN74HC595, 74HCT595, TI TPIC6B595 | 8 | GPIO lines, no addresses | no |
 | `mcp23008` | Microchip MCP23008 | 8 | `16#20..16#27` | yes |
 | `mcp23017` | Microchip MCP23017 | 16 | `16#20..16#27` | yes |
 | `mcp23018` | Microchip MCP23018 | 16 | `16#20..16#27` | yes |
@@ -33,7 +39,9 @@ the pins of each are read and set by name, from plain Erlang.
 
 The read-back column says whether the IC's output state can be read from the chip; an IC that
 cannot is served from the driver's shadow, which starts at the `initial` bitmap of the
-configuration. 
+configuration, and `inputs only` marks a chip whose pins are all inputs, which the driver reads
+from the chip. The GPIO-driven chips sit on no board of the pin function maps: their configuration
+names the MCU lines they are wired to. 
 
 ## Where the expanders are found
 
@@ -75,9 +83,97 @@ The rest are the classic expanders of I2C breakout boards and add-on modules.
 - The output state of an IC that can be read back is written read-modify-write, so the other pins
   keep their levels across warm reboots and when other code shares the chip
 - One bus per tree, owned by the tree: opened from the `i2c` map of the configuration and closed
-  when the tree ends; a bus handle the caller gives is served but never closed
-- Pure Erlang over the built-in `i2c` module of AtomVM, with no NIFs of its own: the ESP32 port
-  driver or, with `use_nif => true`, the resource NIF, and the Pico and STM32 alike
+  when the tree ends; the tree owns the GPIO port the same way, opened from the `gpio` map of the
+  configuration; a bus handle the caller gives is served but never closed
+- Pure Erlang over the built-in `i2c` and `gpio` modules of AtomVM, with no NIFs of its own: the
+  ESP32 port driver or, with `use_nif => true`, the resource NIF, and the Pico and STM32 alike
+- The GPIO-driven chips of the IC table, driven over the built-in `gpio` module on the lines the
+  configuration names, with chains of the shift registers as one expander
+- The pin function maps of the header for the boards `boards/0` lists, a custom map over them, and
+  the `none` and `undefined` answers
+- One report of the state and function of every pin, per expander
+
+## Boards
+
+The boards whose pin functions the library knows are `tab5`, `tlora_pager` and `waveshare_s3_cam`,
+the three atoms `boards/0` answers. Their maps are the macros of
+`include/pin_function_map.hrl`, one macro per board with the source of every board's facts beside
+it; only facts verified in those sources are in the header, and polarity is marked in the adjacent
+comment, not in the atom. A board's map goes from an expander identity to the functions of its
+pins: an I2C expander is identified by `{Ic, Address}`, the `ic` atom and 7-bit address it is
+configured at, and a GPIO-driven expander by its `name` atom. A pin's value is the atom naming what
+it does on the board; `none` marks a pin the board wires to nothing, and every lookup answers
+`undefined` where no entry names the pin.
+
+An application includes the header with the `-include_lib` form:
+
+```erlang
+-include_lib("gpio_exp/include/pin_function_map.hrl").
+```
+
+It resolves through the code path into the installed dependency; the bare `-include` form
+resolves only from this project's own directory.
+
+A board names the functions of its pins, and a `pin_functions` custom map also names pins the
+board's map leaves unnamed, and overrides single pins of it:
+
+```erlang
+{ok, Supervisor} = gpio_exp:start_link(#{
+    i2c => #{scl => 21, sda => 22, clock_speed_hz => 100000},
+    board => waveshare_s3_cam,
+    pin_functions => #{
+        {ch32v003, 16#24} => #{5 => status_led}
+    },
+    expanders => [
+        #{ic => ch32v003, name => cam_ctl, address => 16#24}
+    ]
+}),
+{ok, status_led} = gpio_exp:function(cam_ctl, 5).
+```
+
+## Configuration
+
+The top-level map of `gpio_exp:start/1` and `gpio_exp:start_link/1`:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `i2c` | map or bus handle | The parameters of the bus the library opens, or a bus the application opened, which the library keeps and never closes |
+| `gpio` | map | The GPIO transport, empty today |
+| `board` | atom | One of the three boards `boards/0` answers |
+| `pin_functions` | map | Custom pin functions per expander identity, in the header's shape |
+| `expanders` | non-empty list of maps | One expander per map, in start order |
+
+The `i2c` key is required for an I2C expander, `gpio` is independent of it, and no other key is
+accepted. A GPIO-driven expander needs `gpio`, and a mixed tree with both kinds is allowed. The
+`i2c` key may instead name an open bus, which the library keeps and never closes. The `i2c` map:
+
+| Key | Valid | Meaning |
+| --- | --- | --- |
+| `scl` | non-negative integer, required | The GPIO of the clock line |
+| `sda` | non-negative integer, required | The GPIO of the data line |
+| `clock_speed_hz` | positive integer | The bus speed |
+| `use_nif` | boolean | ESP32: `true` opens the bus with the resource NIF, not the port driver |
+| `send_timeout_ms` | positive integer or `infinity` | ESP32 NIF: the bound of each transfer, 500 ms unless given |
+
+An expander's map:
+
+| Key | Default | Valid | Meaning |
+| --- | --- | --- | --- |
+| `ic` | required | an atom `ic_list/0` lists | Selects the driver and the IC's defaults |
+| `name` | required | atom | The registered name of the device, unique in the configuration |
+| `address` | the IC's | `0..127` | The 7-bit I2C address; refused on a GPIO-driven IC |
+| `lines` | required for a GPIO-driven IC | map of role to line | The GPIO lines of the IC's roles; refused on an I2C IC |
+| `chips` | `1` | positive integer; more than one chip only on the chainable `hc595` and `hc165` | The number of chained ICs; `pins` is that many times the IC's base count |
+| `initial` | the IC's, else `0` | `0 .. 2^pins - 1` | The `initial` bitmap of an IC that cannot be read back; refused on a GPIO-driven IC |
+| `optional` | `false` | boolean | An IC absent at start does not fail `start/1` |
+| `retry_ms` | `5000` | integer, at least `50` | The time between two attempts to start the driver again |
+
+A line is a non-negative integer, `{Bank, Pin}` with `Bank` one of `a` to `k` and `Pin` `0..15`,
+or `{wl, 0..2}`, the shapes `m:gpio_exp_gpio` takes. A wrong configuration starts nothing, and
+`start/1` and `start_link/1` answer the parser's error as it is: the terms include
+`{unknown_board, Board}`, `{unknown_expander, Key}`, `{missing, gpio}`,
+`{missing, {lines, Role}}`, `{duplicate_line, Line}`, `{invalid_value, chips, Value}` and
+`{unknown_key, {lines, Role}}`; the tables in the module doc of `src/gpio_exp.erl` list every term.
 
 ## Usage
 
@@ -87,6 +183,7 @@ switches, on the board's system bus, SDA on GPIO 31 and SCL on GPIO 32:
 ```erlang
 {ok, Supervisor} = gpio_exp:start_link(#{
     i2c => #{scl => 32, sda => 31, clock_speed_hz => 100000},
+    board => tab5,
     expanders => [
         #{ic => pi4ioe5v6408, name => tab5_io, address => 16#43},
         #{ic => pi4ioe5v6408, name => tab5_power, address => 16#44}
@@ -103,6 +200,11 @@ ok = gpio_exp:write(tab5_power, 0, 1),
 
 %% The actual level of every pin, pin 0 first.
 {ok, Levels} = gpio_exp:read(tab5_io),
+
+%% The report of the same expander, one entry per pin, and the function of pin 0.
+{ok, Report} = gpio_exp:report(tab5_io),
+#{state := _, function := wifi_antenna_select} = maps:get(0, Report),
+{ok, wifi_antenna_select} = gpio_exp:function(tab5_io, 0),
 
 %% Only pin 0 of the power expander is an output after that drive.
 {ok, [output, input, input, input, input, input, input, input]} =
@@ -127,7 +229,7 @@ ok = gpio_exp:write(cam_ctl, 4, 1),
 {error, unsupported} = gpio_exp:set_pin_pull(cam_ctl, 2, up).
 ```
 
-The per-pin calls and their all-pin forms:
+The calls:
 
 - `read/2` and `read/1`, the actual level of the line: `high`, `low` or `undefined`
 - `digital_read/2`, the level as `0`, `1` or `undefined`
@@ -140,10 +242,16 @@ The per-pin calls and their all-pin forms:
 - `set_active/3` and `set_active/2`, where the IC has a polarity register
 - `get_active/2` and `get_active/1`, the active level of one pin or of every pin: `high`, `low`
   or `undefined`
+- `boards/0`, the atoms of the boards whose pin functions the library knows
+- `report/1`, the state and function of every pin of one expander in one map, keyed by pin,
+  each value `#{state => S, function => F}` with `state` `high`, `low` or `undefined`
+- `function/2` and `function/1`, one pin's function, or every pin's function in a list with pin 0
+  first; `none` for a pin wired to nothing, `undefined` where no map names it
 
 The names follow AtomVM's `gpio` module, with the expander's `name` where `gpio` takes a handle.
 A state answer comes from the IC where the IC can be read and from the tracked state where it
-cannot, `undefined` where neither knows. A feature the IC does not have answers
+cannot, `undefined` where neither knows, and a pin function answers `none` for a pin wired to
+nothing and `undefined` where no map names it. A feature the IC does not have answers
 `{error, unsupported}`. The errors of every call are the table in the module doc of
 `src/gpio_exp.erl`.
 
@@ -173,8 +281,8 @@ rebar3 eunit
 rebar3 atomvm packbeam --list
 ```
 
-`rebar3 eunit` runs on the host, with the AtomVM `i2c` module replaced by the stand-in in
-`test/`; no test reaches hardware.
+`rebar3 eunit` runs on the host, with the AtomVM `i2c` and `gpio` modules replaced by the
+stand-ins in `test/`; no test reaches hardware.
 
 > On a stock AtomVM 0.7 image an application is flashed at its `main.avm` offset `0x250000`, while
 > `rebar3 atomvm esp32_flash` still defaults to `0x210000`, which lies inside the image's
@@ -185,7 +293,9 @@ rebar3 atomvm packbeam --list
 
 - interrupt pins and the event messages they would send
 - polling with a listener process
-- named pin functions, so a pin can be called by what it does on the board
+- analog reads of a multiplexer's common line (`esp_adc`) and driving through a multiplexer
+- the 74HC4052/4053 switches
+- configuring the 74HC138's enable pins and the 74HC165's `clk_inh`
 - the PWM and ADC commands of the CH32V003's firmware
 - the LED mode and dimming registers of the AW9523B
 - the keypad scan engine and key event FIFO of the TCA8418
