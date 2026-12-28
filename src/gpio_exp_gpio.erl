@@ -62,7 +62,7 @@ or `1` are refused with `{error, {invalid_value, Key, Value}}` before `gpio` is 
 The `gpio` module exists only on AtomVM. On host Erlang the eunit suite runs the library
 against the stand-in `test/gpio.erl`, which has the same exports.
 """.
--export([close/1, open/1, read/2, set_direction/3, set_level/3]).
+-export([close/1, open/1, read/2, set_direction/3, set_level/3, valid_line/1]).
 -export_type([handle/0, line/0]).
 
 -doc """
@@ -147,6 +147,21 @@ read(Handle, Line) ->
         {error, _} = Error -> Error
     end.
 
+-doc """
+Whether `Line` has the shape of `t:line/0`: a non-negative integer, `{Bank, Pin}`
+with `Bank` from `a` to `k` and `Pin` from `0` to `15`, or `{wl, Pin}` with `Pin`
+from `0` to `2`.
+""".
+-spec valid_line(term()) -> boolean().
+valid_line(Line) when is_integer(Line), Line >= 0 ->
+    true;
+valid_line({wl, Pin}) when is_integer(Pin), Pin >= 0, Pin =< 2 ->
+    true;
+valid_line({Bank, Pin}) when is_integer(Pin), Pin >= 0, Pin =< 15 ->
+    lists:member(Bank, [a, b, c, d, e, f, g, h, i, j, k]);
+valid_line(_) ->
+    false.
+
 %% Reads a line whose shape has been checked: a high or low answer becomes a number, a
 %% bare error becomes an error tuple, and anything else is wrapped like the other calls.
 -spec read_line(handle(), line()) -> {ok, 0 | 1} | {error, term()}.
@@ -181,19 +196,13 @@ result(_Name, {error, _} = Error) ->
 result(Name, Other) ->
     {error, {bad_return, Name, Other}}.
 
-%% Checks the shape of a line: a non-negative integer, {a..k, 0..15}, or {wl, 0..2}.
+%% Checks the shape of a line, naming it when it is wrong.
 -spec validate_line(term()) -> ok | {error, {invalid_value, line, term()}}.
-validate_line(Line) when is_integer(Line), Line >= 0 ->
-    ok;
-validate_line({wl, Pin}) when is_integer(Pin), Pin >= 0, Pin =< 2 ->
-    ok;
-validate_line({Bank, Pin} = Line) when is_atom(Bank), is_integer(Pin), Pin >= 0, Pin =< 15 ->
-    case lists:member(Bank, [a, b, c, d, e, f, g, h, i, j, k]) of
+validate_line(Line) ->
+    case valid_line(Line) of
         true -> ok;
         false -> {error, {invalid_value, line, Line}}
-    end;
-validate_line(Line) ->
-    {error, {invalid_value, line, Line}}.
+    end.
 
 %% Runs a `gpio` call: what the `gpio` module returns comes back unchanged, and anything
 %% it raises becomes an error tuple.

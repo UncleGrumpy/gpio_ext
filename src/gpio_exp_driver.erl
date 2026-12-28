@@ -77,12 +77,16 @@ The private state of a driver, whatever its `init/1` returned.
 
 -doc """
 The environment a driver is started with: the bus to talk to, as `gpio_exp_i2c:open/1`
-returned or as the caller handed over; the 7-bit device address; the number of pins the IC
-has; and the `initial` level bitmap of the configuration.
+returned or as the caller handed over; the 7-bit device address; the GPIO lines; the
+number of chained chips; the number of pins the IC has; and the `initial` level bitmap of
+the configuration. `address` is there for I2C expanders only, and `lines` and `chips`
+for GPIO-driven ones.
 """.
 -type env() :: #{
     bus => term(),
     address => 0..127,
+    lines => #{atom() => term()},
+    chips => pos_integer(),
     pins => pos_integer(),
     initial => non_neg_integer()
 }.
