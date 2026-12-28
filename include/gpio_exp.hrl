@@ -63,3 +63,11 @@
     gpio = undefined :: undefined | map(),
     expanders = [] :: [#expander{}]
 }).
+
+%% The state of one device: its record of the configuration, the driver module, and the
+%% driver's own state, or the reason a driver that could not start failed with.
+-record(device, {
+    expander :: #expander{},
+    driver :: module(),
+    driver_state :: {ok, term()} | {error, term()}
+}).
