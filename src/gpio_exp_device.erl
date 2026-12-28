@@ -54,14 +54,6 @@ callers talk to it through that module only.
 %% internal state functions
 -export([tracked/3, unknown/3]).
 
-%% The state of one device: its record of the configuration, the driver module, and the
-%% driver's own state, or the reason a driver that could not start failed with.
--record(device, {
-    expander :: #expander{},
-    driver :: module(),
-    driver_state :: {ok, term()} | {error, term()}
-}).
-
 -doc """
 Starts the device state machine of one expander, linked to its caller, registered under
 its name.

@@ -21,15 +21,20 @@
 -module(gpio_exp_bus).
 
 -moduledoc """
-The owner of the one I2C bus of a tree.
+The owner of the transports of a tree: the I2C bus and the gpio port.
 
-On the ESP32 port driver the bus is a port, and an AtomVM port is not linked to the
-process that opened it: it lives until something closes it. This process owns the bus
-handle, is linked to the supervisor that started it, watches that supervisor, and closes
-the bus it opened when the owner goes `'DOWN'` or when it is stopped - so the bus of a
-tree is closed whatever way the tree ends. A handle the caller handed over is served but
-never closed. The transfers of the devices run in the devices themselves; this process
-only opens, holds and closes.
+On the ESP32 port driver an I2C bus is a port, and a gpio port is a port or a pid of the
+`gpio` driver on AtomVM, and an AtomVM port is not linked to the process that opened it: it
+lives until something closes it. This process owns the handle of each transport the tree
+has, is linked to the supervisor that started it, watches that supervisor, and closes the
+handles it opened when the owner goes `'DOWN'` or when it is stopped - so the transports of
+a tree are closed whatever way the tree ends.
+
+An I2C bus handle the caller handed over is served but never closed. There is no hand-over
+for the gpio port: the port is global and no per-pin ownership exists, so the caller has
+nothing to hand over; the library opens gpio and configures the lines its expanders name.
+The transfers of the devices run in the devices themselves; this process only opens, holds
+and closes.
 """.
 -behaviour(gen_server).
 
@@ -38,24 +43,27 @@ only opens, holds and closes.
 -export([handle/1, start/1, start_link/1, stop/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
-%% The state of the owner: the bus handle it serves, whether it opened the bus itself
-%% and so closes it when it stops, and its owner, watched by a monitor.
+%% The state of the owner: for each transport either false when the tree has none, or
+%% the handle the owner serves and whether it opened the handle itself and so closes it
+%% when it stops; and its owner, watched by a monitor.
 -record(bus, {
-    handle :: term(),
-    opened = false :: boolean(),
+    i2c = false :: false | {term(), boolean()},
+    gpio = false :: false | {term(), boolean()},
     owner :: {pid(), reference()}
 }).
 
 -doc """
-Starts the bus owner, linked to its caller.
+Starts the transport owner, linked to its caller.
 
-`Arg` is `{open, Params, Owner}`, with the parameters of the bus the library opens, and the
-`pid()` of the owner, which is the supervisor that starts this process and names itself. A bus
-that cannot be opened is retried `?BUS_OPEN_TRIES` times, `?BUS_OPEN_RETRY_MS` apart, while
+`Arg` is `{open, Config, Owner}`, with the parsed configuration whose `i2c` parameters
+and `gpio` parameters the library opens when they are there, and the `pid()` of the owner,
+which is the supervisor that starts this process and names itself. Each transport present
+is opened with its layer's `open/1`, the I2C bus before the gpio port; a transport that
+cannot be opened is retried `?BUS_OPEN_TRIES` times, `?BUS_OPEN_RETRY_MS` apart, while
 the previous owner of the same peripheral may still be closing it; the start answers
-`{error, Reason}` when it still cannot.
+`{error, Reason}` when it still cannot, and whatever was opened before is closed again.
 """.
--spec start_link(Arg :: {open, map(), pid()}) ->
+-spec start_link(Arg :: {open, #config{}, pid()}) ->
     {ok, pid()} | {error, term()}.
 start_link(Arg) ->
     gen_server:start_link(?MODULE, [Arg], []).
@@ -66,15 +74,17 @@ As `start_link/1`, but the owner is not linked to its caller.
 It is what `gpio_exp:start/1` starts: unlinked, watching the owner it was given,
 which is the process that called it.
 """.
--spec start(Arg :: {open, map(), pid()}) ->
+-spec start(Arg :: {open, #config{}, pid()}) ->
     {ok, pid()} | {error, term()}.
 start(Arg) ->
     gen_server:start(?MODULE, [Arg], []).
 
 -doc """
-Stops a bus owner, which closes the bus it opened and never one it was given.
+Stops a transport owner, which closes each transport it opened and never an I2C bus it
+was given.
 
-Stopping an owner that is already gone answers `ok`.
+There is no hand-over for the gpio port: one the owner opened is closed here. Stopping an
+owner that is already gone answers `ok`.
 """.
 -spec stop(Pid :: pid()) -> ok | {error, term()}.
 stop(Pid) when is_pid(Pid) ->
@@ -89,9 +99,12 @@ stop(_Ref) ->
     {error, badarg}.
 
 -doc """
-The bus handle an owner serves.
+The handles an owner serves, by transport.
+
+`Handles` is a map holding the `i2c` handle and/or the `gpio` handle the owner serves -
+exactly the transports the tree has.
 """.
--spec handle(Pid :: pid()) -> {ok, term()} | {error, term()}.
+-spec handle(Pid :: pid()) -> {ok, #{i2c => term(), gpio => term()}} | {error, term()}.
 handle(Pid) when is_pid(Pid) ->
     try gen_server:call(Pid, handle, ?CALL_TIMEOUT_MS) of
         Reply -> Reply
@@ -106,18 +119,20 @@ handle(_Ref) ->
     {error, badarg}.
 
 -doc """
-Opens the bus, traps exits, and watches the owner.
+Opens the transports, traps exits, and watches the owner.
 
-An exit signal, a supervisor's shutdown among them, reaches `terminate/2` because of the
-trap, and closes the bus the owner opened.
+The I2C bus is opened before the gpio port. An exit signal, a supervisor's shutdown
+among them, reaches `terminate/2` because of the trap, and closes the transports the owner
+opened. A transport that cannot be opened closes what was opened before it and stops the
+start with its reason.
 """.
--spec init(Args :: [{open, map(), pid()}]) ->
+-spec init(Args :: [{open, #config{}, pid()}]) ->
     {ok, #bus{}} | {stop, Reason :: term()}.
-init([{open, Params, Owner}]) ->
+init([{open, Config, Owner}]) ->
     process_flag(trap_exit, true),
-    case open_bus(Params, ?BUS_OPEN_TRIES, ?BUS_OPEN_RETRY_MS) of
-        {ok, Handle} ->
-            {ok, #bus{handle = Handle, opened = true, owner = watch(Owner)}};
+    case open_transports(Config, Owner) of
+        {ok, State} ->
+            {ok, State};
         {error, Reason} ->
             {stop, Reason}
     end.
@@ -128,7 +143,7 @@ Answers `handle/1`, and everything else with `{error, bad_request}`.
 -spec handle_call(Request :: term(), From :: {pid(), term()}, State :: #bus{}) ->
     {reply, term(), #bus{}}.
 handle_call(handle, _From, State) ->
-    {reply, {ok, State#bus.handle}, State};
+    {reply, {ok, handles(State)}, State};
 handle_call(_Request, _From, State) ->
     {reply, {error, bad_request}, State}.
 
@@ -140,8 +155,8 @@ handle_cast(_Request, State) ->
     {noreply, State}.
 
 -doc """
-Stops with `normal` when the owner goes `'DOWN'` or its exit arrives, which closes the bus
-it opened in `terminate/2`; ignores everything else.
+Stops with `normal` when the owner goes `'DOWN'` or its exit arrives, which closes the
+transports it opened in `terminate/2`; ignores everything else.
 """.
 -spec handle_info(Info :: term(), State :: #bus{}) ->
     {noreply, #bus{}} | {stop, normal, #bus{}}.
@@ -153,35 +168,104 @@ handle_info(_Info, State) ->
     {noreply, State}.
 
 -doc """
-Closes the bus when the owner opened it, and never one it was given.
+Closes each transport the owner opened, and never an I2C bus it was given.
 """.
 -spec terminate(Reason :: term(), State :: #bus{}) -> ok.
-terminate(_Reason, #bus{opened = true, handle = Handle}) ->
-    _ = gpio_exp_i2c:close(Handle),
-    ok;
-terminate(_Reason, _State) ->
+terminate(_Reason, #bus{i2c = I2c, gpio = Gpio}) ->
+    close_transport(i2c, I2c),
+    close_transport(gpio, Gpio),
     ok.
 
 %%%=============================================================================
 %%% Internal private functions
 %%%=============================================================================
 
-%% Watches the owner, so that its death closes the bus even when the owner was killed
-%% without the trap being able to run `terminate/2`.
+%% Watches the owner, so that its death closes the transports even when the owner was
+%% killed without the trap being able to run `terminate/2`.
 -spec watch(pid()) -> {pid(), reference()}.
 watch(Owner) ->
     {Owner, erlang:monitor(process, Owner)}.
 
-%% Opens a bus the library owns, `Tries` times `RetryMs` apart: the previous owner of
-%% the same peripheral may still be closing it.
--spec open_bus(map(), pos_integer(), non_neg_integer()) -> {ok, term()} | {error, term()}.
-open_bus(Params, Tries, RetryMs) ->
-    case gpio_exp_i2c:open(Params) of
+%% The transports the owner serves, keyed by transport.
+-spec handles(#bus{}) -> #{i2c => term(), gpio => term()}.
+handles(#bus{i2c = I2c, gpio = Gpio}) ->
+    case {I2c, Gpio} of
+        {false, false} ->
+            #{};
+        {{I2cHandle, _}, false} ->
+            #{i2c => I2cHandle};
+        {false, {GpioHandle, _}} ->
+            #{gpio => GpioHandle};
+        {{I2cHandle, _}, {GpioHandle, _}} ->
+            #{i2c => I2cHandle, gpio => GpioHandle}
+    end.
+
+%% Opens the transports the configuration names, the I2C bus before the gpio port, and
+%% watches the owner. A transport that fails closes the one opened before it.
+-spec open_transports(#config{}, pid()) -> {ok, #bus{}} | {error, term()}.
+open_transports(#config{i2c = I2c, gpio = Gpio}, Owner) ->
+    case open_i2c(I2c) of
+        {ok, I2cState} ->
+            case open_gpio(Gpio) of
+                {ok, GpioState} ->
+                    {ok, #bus{i2c = I2cState, gpio = GpioState, owner = watch(Owner)}};
+                {error, Reason} ->
+                    close_transport(i2c, I2cState),
+                    {error, Reason}
+            end;
+        {error, Reason} ->
+            {error, Reason}
+    end.
+
+-spec open_i2c(undefined | map()) -> {ok, false | {term(), boolean()}} | {error, term()}.
+open_i2c(undefined) ->
+    {ok, false};
+open_i2c(Params) ->
+    case open_transport(i2c, Params, ?BUS_OPEN_TRIES, ?BUS_OPEN_RETRY_MS) of
+        {ok, Handle} -> {ok, {Handle, true}};
+        {error, _} = Error -> Error
+    end.
+
+-spec open_gpio(undefined | map()) -> {ok, false | {term(), boolean()}} | {error, term()}.
+open_gpio(undefined) ->
+    {ok, false};
+open_gpio(Params) ->
+    case open_transport(gpio, Params, ?BUS_OPEN_TRIES, ?BUS_OPEN_RETRY_MS) of
+        {ok, Handle} -> {ok, {Handle, true}};
+        {error, _} = Error -> Error
+    end.
+
+-spec open_transport(i2c | gpio, map(), pos_integer(), non_neg_integer()) ->
+    {ok, term()} | {error, term()}.
+open_transport(i2c, Params, Tries, RetryMs) ->
+    open_retry(fun() -> gpio_exp_i2c:open(Params) end, Tries, RetryMs);
+open_transport(gpio, Params, Tries, RetryMs) ->
+    open_retry(fun() -> gpio_exp_gpio:open(Params) end, Tries, RetryMs).
+
+%% Opens a transport the library owns, `Tries` times `RetryMs` apart: the previous owner
+%% of the same peripheral may still be closing it.
+-spec open_retry(fun(() -> {ok, term()} | {error, term()}), pos_integer(), non_neg_integer()) ->
+    {ok, term()} | {error, term()}.
+open_retry(Open, Tries, RetryMs) ->
+    case Open() of
         {ok, Handle} ->
             {ok, Handle};
         {error, _} = Error when Tries =< 1 ->
             Error;
         {error, _} ->
             timer:sleep(RetryMs),
-            open_bus(Params, Tries - 1, RetryMs)
+            open_retry(Open, Tries - 1, RetryMs)
     end.
+
+%% Closes a transport the owner opened, and never a handle it was given.
+-spec close_transport(i2c | gpio, false | {term(), boolean()}) -> ok.
+close_transport(_Transport, false) ->
+    ok;
+close_transport(_Transport, {_Handle, false}) ->
+    ok;
+close_transport(i2c, {Handle, true}) ->
+    _ = gpio_exp_i2c:close(Handle),
+    ok;
+close_transport(gpio, {Handle, true}) ->
+    _ = gpio_exp_gpio:close(Handle),
+    ok.

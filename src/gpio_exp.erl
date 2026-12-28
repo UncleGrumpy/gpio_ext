@@ -86,10 +86,13 @@ IC's output state can be read back from the chip, or only lives in the driver's 
 
 `start_link/1` starts one supervisor, `one_for_one`, at most three restarts in five seconds, whose
 children are the devices of the configuration: one permanent child per expander, restarted when it
-crashes, everything else of the tree staying up. The bus belongs to a bus owner of
-`m:gpio_exp_bus`, started by the supervisor's own callback, linked to it and watching it, so the bus
-the library opened is closed whatever way the tree ends; a handle the configuration gave instead of
-`i2c` parameters is served but never closed.
+crashes, everything else of the tree staying up. Both the I2C bus and the gpio port belong to a
+transport owner of `m:gpio_exp_bus`, started by the supervisor's own callback, linked to it and
+watching it, so the owner opens, serves and closes both the I2C bus and the gpio port, and what the
+library opened is closed whatever way the tree ends. The library opens gpio and configures the
+directions of the lines its expanders name; the gpio port is global and no per-pin ownership
+exists, so a caller hands over nothing. A bus handle the configuration gave instead of `i2c`
+parameters is served but never closed.
 
 A restart runs the driver's `init/1` again: an IC that holds its output state is read back at once,
 and an IC that cannot comes back in its `unknown` state until its first drive of the new run.
@@ -486,19 +489,20 @@ ic_list() ->
 -doc """
 Starts the tree of the configuration, unlinked and unsupervised.
 
-One device per expander is started, registered under its `name`, on the bus the configuration
-describes; then every non-optional device must have answered the probe of its driven levels, which
-costs no bus time on an IC that cannot be read back and one read on one that can. The answer is
-`{ok, Names}`, the names in start order, an optional absent device included. A non-optional device
-that does not answer makes it stop everything it started and answer `{error, {start_failed, Name,
-Why}}`; a bus that cannot be opened answers `{error, {start_failed, bus, Why}}`. A name already in
-use answers `{error, {already_started, Name, Pid}}` and starts nothing, and a wrong configuration
-starts nothing and answers the parser's error as it is.
+One device per expander is started, registered under its `name`, on the bus or gpio port the
+configuration describes; then every non-optional device must have answered the probe of its driven
+levels, which costs no bus time on an IC that cannot be read back and one read on one that can. The
+answer is `{ok, Names}`, the names in start order, an optional absent device included. A
+non-optional device that does not answer makes it stop everything it started and answer
+`{error, {start_failed, Name, Why}}`; a bus or gpio port that cannot be opened answers
+`{error, {start_failed, bus, Why}}`, where `bus` names the transport whichever layer failed. A name
+already in use answers `{error, {already_started, Name, Pid}}` and starts nothing, and a wrong
+configuration starts nothing and answers the parser's error as it is.
 
-The bus the library opens belongs to a bus owner that watches the process that called `start/1` and
-closes the bus when that process terminates; the devices keep running and answer bus errors until
-they are stopped with `stop/1`. For a tree that lives longer than its starter, `start_link/1` is
-the way.
+The bus or gpio port the library opens belongs to a transport owner that watches the process that
+called `start/1` and closes what it opened when that process terminates; the devices keep running
+and answer bus errors until they are stopped with `stop/1`. For a tree that lives longer than its
+starter, `start_link/1` is the way.
 """.
 -spec start(Config :: config()) -> {ok, [name()]} | {error, term()}.
 start(Config) ->
@@ -516,12 +520,14 @@ The devices are the ones `start/1` starts, as permanent children of the supervis
 `{ok, Supervisor}`. A device that crashes is restarted, everything else of the tree staying up; a
 device whose driver cannot start is left running, answers `{error, {unavailable, Why}}` to every
 call and retries its driver every `retry_ms`, so `optional => true` does not change this call: the
-tree always comes up. The bus the library opens belongs to a bus owner of the tree, so it closes
-when the supervisor stops, and the tree is torn down when the process that owns it dies.
+tree always comes up. The bus and gpio port the library opens belong to a transport owner of the
+tree, so they close when the supervisor stops, and the tree is torn down when the process that owns
+it dies.
 
 A wrong configuration starts nothing and answers the parser's error as it is, a name already in use
-answers `{error, {already_started, Name, Pid}}` before anything starts, and a bus that cannot be
-opened stops the supervisor and answers `{error, {start_failed, bus, Why}}`. A caller that traps no
+answers `{error, {already_started, Name, Pid}}` before anything starts, and a bus or gpio port that
+cannot be opened stops the supervisor and answers `{error, {start_failed, bus, Why}}`, where `bus`
+names the transport whichever layer failed. A caller that traps no
 exits survives every one of these; only a name another process registers while the start runs can
 take such a caller down, in the supervisor's own start, answered as `{error, {start_failed, Name,
 {already_started, Pid}}}`.
@@ -540,9 +546,9 @@ Stops one device by name, or the tree by the pid `start_link/1` returned.
 
 A device stopped by name that runs under a tree is restarted by its supervisor at once; a device of
 the unlinked tree is stopped for good. Stopping the supervisor stops its devices with it, and the
-bus owner then closes the bus the tree opened - and never a handle the caller handed over. Stopping
-what is not running answers `ok`; a stop that does not finish within five seconds answers
-`{error, timeout}`, and a `Ref` of another shape `{error, badarg}`.
+transport owner then closes the bus or gpio port the tree opened - and never a bus handle the
+caller handed over. Stopping what is not running answers `ok`; a stop that does not finish within
+five seconds answers `{error, timeout}`, and a `Ref` of another shape `{error, badarg}`.
 """.
 -spec stop(Ref :: name() | pid()) -> ok | {error, term()}.
 stop(Ref) when is_atom(Ref) ->
@@ -910,16 +916,16 @@ set_active(Name, Levels) ->
     end.
 
 -doc """
-Starts the bus owner and builds the children of the devices.
+Starts the transport owner and builds the children of the devices.
 
 The supervisor calls it with the configuration `start_link/1` gave it and the pid of the
 process that called it, already linked to that process and trapping exits. It looks once
-more for a name in use, then starts the bus owner, linked to this supervisor and watching
-it, and answers one permanent child per expander. A name taken since the starter looked,
-or a bus that cannot be opened, is reported to the starter with the message the header
-defines, and the callback answers the empty child list: the start stops the supervisor
-and answers the error, and the callback never returns `{stop, _}`, which would take a
-caller that traps no exits down with the supervisor.
+more for a name in use, then starts the transport owner, linked to this supervisor and
+watching it, and answers one permanent child per expander. A name taken since the starter
+looked, or a bus or gpio port that cannot be opened, is reported to the starter with the
+message the header defines, and the callback answers the empty child list: the start stops
+the supervisor and answers the error, and the callback never returns `{stop, _}`, which
+would take a caller that traps no exits down with the supervisor.
 """.
 -spec init(Arg :: {#config{}, pid()}) -> {ok, {map(), [map()]}}.
 init({Config, Starter}) ->
@@ -1123,7 +1129,7 @@ set_group(Name, [{Value, Pins} | Rest]) ->
     end.
 
 %% What start/1 does once the configuration has parsed: refuse a name that is in use,
-%% then start the bus and one device per expander.
+%% then start the transports and one device per expander.
 -spec start_parsed(#config{}) -> {ok, [name()]} | {error, term()}.
 start_parsed(Config = #config{expanders = Expanders}) ->
     case in_use(Expanders) of
@@ -1135,23 +1141,27 @@ start_parsed(Config = #config{expanders = Expanders}) ->
 start_unlinked(Config) ->
     Starter = self(),
     case bus_start(Config, Starter) of
-        {ok, Bus, Owner} ->
-            start_devices(Config#config.expanders, Bus, Starter, Owner, []);
+        {ok, Handles, Owner} ->
+            Expanders = stamp_expanders(
+                Config#config.expanders, Handles, Config#config.bus
+            ),
+            start_devices(Expanders, Starter, Owner, []);
         {error, Why} ->
             {error, {start_failed, bus, Why}}
     end.
 
-%% The bus of the unlinked tree, and whether the library owns it.
+%% The transports of the unlinked tree: the owner's handles, or false when the
+%% configuration only hands over an I2C bus and the tree needs no owner.
 -spec bus_start(#config{}, pid()) ->
-    {ok, term(), pid() | false} | {error, term()}.
-bus_start(#config{i2c = undefined, bus = Bus}, _Starter) ->
-    {ok, Bus, false};
-bus_start(#config{i2c = Params, bus = undefined}, Starter) ->
-    case gpio_exp_bus:start({open, Params, Starter}) of
+    {ok, map() | false, pid() | false} | {error, term()}.
+bus_start(#config{i2c = undefined, gpio = undefined}, _Starter) ->
+    {ok, false, false};
+bus_start(Config, Starter) ->
+    case gpio_exp_bus:start({open, Config, Starter}) of
         {ok, Owner} ->
             case gpio_exp_bus:handle(Owner) of
-                {ok, Handle} ->
-                    {ok, Handle, Owner};
+                {ok, Handles} ->
+                    {ok, Handles, Owner};
                 {error, Why} ->
                     gpio_exp_bus:stop(Owner),
                     {error, Why}
@@ -1160,21 +1170,40 @@ bus_start(#config{i2c = Params, bus = undefined}, Starter) ->
             {error, Why}
     end.
 
--spec start_devices([#expander{}], term(), pid(), pid() | false, [name()]) ->
+%% Stamps each expander with the handle of its own transport: a GPIO-driven expander,
+%% whose record has no address, takes the gpio handle; an I2C expander takes the i2c
+%% handle of the owner, or the bus the caller handed over when the tree started no
+%% owner. `Handles` is the map the owner answered, or false for a handed-over bus.
+-spec stamp_expanders([#expander{}], map() | false, undefined | term()) -> [#expander{}].
+stamp_expanders(Expanders, false, HandedOver) ->
+    [Expander#expander{bus = HandedOver} || Expander <- Expanders];
+stamp_expanders(Expanders, Handles, HandedOver) ->
+    [
+        Expander#expander{
+            bus =
+                case Expander of
+                    #expander{address = undefined} -> maps:get(gpio, Handles);
+                    #expander{} -> maps:get(i2c, Handles, HandedOver)
+                end
+        }
+     || Expander <- Expanders
+    ].
+
+-spec start_devices([#expander{}], pid(), pid() | false, [name()]) ->
     {ok, [name()]} | {error, term()}.
-start_devices([], _Bus, _Starter, _Owner, Started) ->
+start_devices([], _Starter, _Owner, Started) ->
     {ok, lists:reverse(Started)};
-start_devices([Expander | Rest], Bus, Starter, Owner, Started) ->
-    case gpio_exp_device:start(Expander#expander{bus = Bus}) of
+start_devices([Expander | Rest], Starter, Owner, Started) ->
+    case gpio_exp_device:start(Expander) of
         {ok, _Pid} ->
             Name = Expander#expander.name,
             case ready(Name) of
                 ok ->
-                    start_devices(Rest, Bus, Starter, Owner, [Name | Started]);
+                    start_devices(Rest, Starter, Owner, [Name | Started]);
                 {error, Why} ->
                     case Expander#expander.optional of
                         true ->
-                            start_devices(Rest, Bus, Starter, Owner, [Name | Started]);
+                            start_devices(Rest, Starter, Owner, [Name | Started]);
                         false ->
                             stop_one(Name),
                             stop_names(Started),
@@ -1205,7 +1234,7 @@ ready(Name) ->
     end.
 
 %% What start_link/1 does once the configuration has parsed: refuse a name that is in
-%% use, then start the supervisor, whose callback starts the bus owner and the devices.
+%% use, then start the supervisor, whose callback starts the transport owner and the devices.
 -spec start_link_parsed(#config{}) -> {ok, pid()} | {error, term()}.
 start_link_parsed(Config = #config{expanders = Expanders}) ->
     case in_use(Expanders) of
@@ -1230,8 +1259,8 @@ start_link_supervisor(Config) ->
             Error
     end.
 
-%% The error a report of the callback answers: a bus that could not be opened, or an
-%% expander's name taken since start_link_parsed/1 looked.
+%% The error a report of the callback answers: a transport that could not be opened, or
+%% an expander's name taken since start_link_parsed/1 looked.
 -spec start_failure(term(), term()) -> {error, term()}.
 start_failure(bus, Why) ->
     {error, {start_failed, bus, Why}};
@@ -1264,33 +1293,33 @@ in_use([#expander{name = Name} | Rest]) ->
 flags() ->
     #{strategy => one_for_one, intensity => 3, period => 5}.
 
-%% The bus owner and the children of the devices; see init/1. The bus owner is linked
-%% to this supervisor, is not a child, and is told here who its owner is.
+%% The transport owner and the children of the devices; see init/1. The transport owner
+%% is linked to this supervisor, is not a child, and is told here who its owner is.
 -spec start_tree(#config{}, pid()) -> {ok, {map(), [map()]}}.
 start_tree(Config, Starter) ->
     case init_bus(Config, Starter) of
-        {ok, Bus} ->
-            Children = [
-                device_child(Expander#expander{bus = Bus})
-             || Expander <- Config#config.expanders
-            ],
+        {ok, Handles} ->
+            Expanders = stamp_expanders(
+                Config#config.expanders, Handles, Config#config.bus
+            ),
+            Children = [device_child(Expander) || Expander <- Expanders],
             {ok, {flags(), Children}};
         {error, Why} ->
             Starter ! ?START_FAILED(self(), bus, Why),
             {ok, {flags(), []}}
     end.
 
--spec init_bus(#config{}, pid()) -> {ok, term()} | {error, term()}.
-init_bus(#config{i2c = undefined, bus = Bus}, _Starter) ->
-    {ok, Bus};
-init_bus(#config{i2c = Params, bus = undefined}, _Starter) ->
-    %% The owner of the bus owner is this supervisor: self() here is the supervisor,
-    %% whose death in any way closes the bus.
-    case gpio_exp_bus:start_link({open, Params, self()}) of
+-spec init_bus(#config{}, pid()) -> {ok, map() | false} | {error, term()}.
+init_bus(#config{i2c = undefined, gpio = undefined}, _Starter) ->
+    {ok, false};
+init_bus(Config, _Starter) ->
+    %% The owner of the transport owner is this supervisor: self() here is the
+    %% supervisor, whose death in any way closes what the owner opened.
+    case gpio_exp_bus:start_link({open, Config, self()}) of
         {ok, Owner} ->
             case gpio_exp_bus:handle(Owner) of
-                {ok, Handle} ->
-                    {ok, Handle};
+                {ok, Handles} ->
+                    {ok, Handles};
                 {error, Why} ->
                     gpio_exp_bus:stop(Owner),
                     {error, Why}
