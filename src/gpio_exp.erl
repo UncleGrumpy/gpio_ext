@@ -233,6 +233,7 @@ tracked state of the device where it cannot; where neither knows, the answer is 
 | `unsupported` | `get_pull/1,2`, `set_pin_pull/2,3`, `set_direction/2,3`, `get_active/1,2`, `set_active/2,3` | The IC has no pull hardware or no active-level register, no resistor for the pull named, or no way to make the direction named |
 | `{unavailable, Why}` | every call by name | The device is up and its driver has never started; it is being retried every `retry_ms` |
 | `{i2c_error, Why}` | an I2C expander call | The I2C transfer failed; `Why` is the underlying cause `m:gpio_exp_i2c` documents |
+| `{gpio_error, Why}` | a GPIO-driven expander call | A GPIO line operation failed; `Why` is the underlying cause `m:gpio_exp_gpio` documents |
 | `{start_failed, Name, Why}` | `start/1`, `start_link/1` | A device was silent at start, or the bus could not be opened, `Name` then `bus`; everything started has been stopped again |
 | `{already_started, Name, Pid}` | `start/1`, `start_link/1` | A name of the configuration is already registered |
 | the configuration errors | `start/1`, `start_link/1` | The configuration is wrong; nothing was started |
@@ -512,7 +513,7 @@ refused with `{error, {invalid_value, pin, Pin}}` before the device is contacted
 the IC's pins is refused with the same term after the device answers. `{error, not_started}` when
 no device is registered under `Name`, `{error, timeout}` when it does not answer within five
 seconds, `{error, {unavailable, Why}}` while its driver has never started, and the transport
-error otherwise: `{error, {i2c_error, Why}}`.
+error otherwise: `{error, {i2c_error, Why}}` or `{error, {gpio_error, Why}}`.
 """.
 -spec read(Name :: name(), Pin :: pin()) -> {ok, level() | undefined} | {error, term()}.
 read(Name, Pin) ->

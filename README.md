@@ -144,8 +144,9 @@ The names follow AtomVM's `gpio` module, with the expander's `name` where `gpio`
 A state answer comes from the IC where the IC can be read and from the tracked state where it
 cannot, `undefined` where neither knows. A feature the IC does not have answers
 `{error, unsupported}`. A failed transport call answers `{error, {i2c_error, Why}}` for an I2C
-expander; `m:gpio_exp_i2c` documents the `Why` terms. The errors of every call are the table
-in the module doc of `src/gpio_exp.erl`.
+expander or `{error, {gpio_error, Why}}` for a GPIO-driven one; `m:gpio_exp_i2c` and
+`m:gpio_exp_gpio` document the `Why` terms. The errors of every call are the table in the
+module doc of `src/gpio_exp.erl`.
 
 ## Including it in your application
 
