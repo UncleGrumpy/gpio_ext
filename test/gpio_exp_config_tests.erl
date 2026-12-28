@@ -26,6 +26,7 @@
 %% The modules of `src/` that are not drivers.
 -define(LIB_MODULES, [
     gpio_exp,
+    gpio_exp_boards,
     gpio_exp_bus,
     gpio_exp_config,
     gpio_exp_device,
