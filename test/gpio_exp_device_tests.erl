@@ -186,6 +186,102 @@ init_retry_test_() ->
         end}
     ]).
 
+-spec functions_test_() -> [tuple()].
+functions_test_() ->
+    gpio_exp_test:with_doubles([
+        {"a GPIO-driven expander hands its driver its lines, pins, initial and chips", fun() ->
+            {ok, Pid} = start(#{
+                driver => functions_driver,
+                name => f1,
+                bus => undefined,
+                address => undefined,
+                lines => #{ser => 13, srclk => 12, rclk => 14},
+                pins => 16,
+                initial => 0,
+                chips => 2
+            }),
+            {ok, #{env := Env}} = call(Pid, levels),
+            ?assertEqual(
+                #{
+                    bus => undefined,
+                    lines => #{ser => 13, srclk => 12, rclk => 14},
+                    pins => 16,
+                    initial => 0,
+                    chips => 2
+                },
+                Env
+            ),
+            ok = gpio_exp_device:stop(Pid)
+        end},
+        {"an I2C expander still gets its address and no lines", fun({_Variant, Params}) ->
+            {ok, Bus} = gpio_exp_i2c:open(Params),
+            {ok, Pid} = start(#{
+                driver => functions_driver,
+                name => f2,
+                bus => Bus,
+                address => 16#20,
+                pins => 8,
+                initial => 0,
+                chips => 1
+            }),
+            {ok, #{env := Env}} = call(Pid, levels),
+            ?assertEqual(
+                #{bus => Bus, address => 16#20, pins => 8, initial => 0, chips => 1},
+                Env
+            ),
+            ok = gpio_exp_device:stop(Pid)
+        end},
+        {"the device answers its pin functions in the tracked state", fun({_Variant, Params}) ->
+            {ok, Bus} = gpio_exp_i2c:open(Params),
+            ok = i2c:set_reg(Bus, 16#20, ?REG_LEVELS, <<16#00>>),
+            {ok, Pid} = start(#{
+                driver => tracked_driver,
+                name => f3,
+                bus => Bus,
+                functions => #{0 => led, 1 => button}
+            }),
+            tracked = state(Pid),
+            Expected = #{0 => led, 1 => button},
+            {ok, Expected} = call(Pid, pin_functions),
+            ok = gpio_exp_device:stop(Pid)
+        end},
+        {"the device answers its pin functions while its driver never started", fun() ->
+            {ok, Pid} = start(#{
+                driver => functions_driver,
+                name => f4,
+                bus => unavailable,
+                address => undefined,
+                lines => #{ser => 13, srclk => 12, rclk => 14},
+                pins => 16,
+                functions => #{4 => amp_enable}
+            }),
+            unknown = state(Pid),
+            Expected = #{4 => amp_enable},
+            {ok, Expected} = call(Pid, pin_functions),
+            {ok, 16} = call(Pid, pin_count),
+            {error, {unavailable, unavailable}} = call(Pid, levels),
+            {error, {unavailable, unavailable}} = call(Pid, driven),
+            {error, {unavailable, unavailable}} = call(Pid, directions),
+            {error, {unavailable, unavailable}} = call(Pid, {drive, [0], 1}),
+            unknown = state(Pid),
+            ok = gpio_exp_device:stop(Pid)
+        end},
+        {"a sparse pin function map is answered as it is", fun() ->
+            {ok, Pid} = start(#{
+                driver => functions_driver,
+                name => f5,
+                bus => undefined,
+                address => undefined,
+                lines => #{data => 5, clk => 6},
+                pins => 8,
+                functions => #{4 => amp_enable}
+            }),
+            Expected = #{4 => amp_enable},
+            {ok, Expected} = call(Pid, pin_functions),
+            ok = gpio_exp_device:stop(Pid)
+        end}
+    ]).
+
 -spec exit_test_() -> [tuple()].
 exit_test_() ->
     gpio_exp_test:with_doubles([
@@ -240,9 +336,12 @@ expander_of(#{driver := Driver, name := Name, bus := Bus} = Spec) ->
         name = Name,
         ic = test_ic,
         driver = Driver,
-        address = 16#20,
-        pins = 8,
-        initial = 16#00,
+        address = maps:get(address, Spec, 16#20),
+        lines = maps:get(lines, Spec, #{}),
+        chips = maps:get(chips, Spec, 1),
+        functions = maps:get(functions, Spec, #{}),
+        pins = maps:get(pins, Spec, 8),
+        initial = maps:get(initial, Spec, 16#00),
         retry_ms = maps:get(retry_ms, Spec, 5000),
         bus = Bus
     }.
