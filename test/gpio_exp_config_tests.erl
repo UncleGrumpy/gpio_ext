@@ -32,6 +32,7 @@
     gpio_exp_device,
     gpio_exp_driver,
     gpio_exp_gpio,
+    gpio_exp_gpio_util,
     gpio_exp_i2c,
     gpio_exp_i2c_util
 ]).
