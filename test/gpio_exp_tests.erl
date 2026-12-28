@@ -1013,6 +1013,124 @@ report_test_() ->
         end}
     ]).
 
+-spec single_pin_test_() -> [tuple()].
+single_pin_test_() ->
+    [
+        {"write/3 drives one channel of a multiplexer and write/2 is refused", fun() ->
+            gpio:reset(),
+            gpio:on_close(self()),
+            try
+                {ok, Supervisor} = gpio_exp:start_link(#{
+                    gpio => #{},
+                    expanders => [
+                        #{
+                            ic => hc4051,
+                            name => mux,
+                            lines => #{s0 => 13, s1 => 12, s2 => 11, enable => 10, common => 14}
+                        }
+                    ]
+                }),
+                try
+                    ok = gpio_exp:write(mux, 3, high),
+                    ?assertEqual(
+                        {ok, [
+                            undefined,
+                            undefined,
+                            undefined,
+                            high,
+                            undefined,
+                            undefined,
+                            undefined,
+                            undefined
+                        ]},
+                        gpio_exp:read(mux)
+                    ),
+                    ?assertEqual({ok, output}, gpio_exp:get_direction(mux, 3)),
+                    %% A whole-expander drive cannot happen one channel at a time.
+                    Calls = gpio:calls(),
+                    ?assertEqual(
+                        {error, unsupported},
+                        gpio_exp:write(mux, [low, low, low, low, low, low, low, low])
+                    ),
+                    ?assertEqual(Calls, gpio:calls()),
+                    ?assertEqual(
+                        {error, unsupported},
+                        gpio_exp:set_direction(mux, [
+                            input,
+                            input,
+                            input,
+                            input,
+                            input,
+                            input,
+                            input,
+                            input
+                        ])
+                    ),
+                    ?assertEqual(Calls, gpio:calls())
+                after
+                    ok = gpio_exp:stop(Supervisor)
+                end,
+                ok = wait_gpio_closed()
+            after
+                delete_gpio_table()
+            end
+        end},
+        {"write/3 drives one low output of the decoder and write/2 is refused", fun() ->
+            gpio:reset(),
+            gpio:on_close(self()),
+            try
+                {ok, Supervisor} = gpio_exp:start_link(#{
+                    gpio => #{},
+                    expanders => [
+                        #{ic => hc138, name => dec, lines => #{a => 13, b => 12, c => 11}}
+                    ]
+                }),
+                try
+                    ok = gpio_exp:write(dec, 3, low),
+                    %% The 74HC138 truth table: one output low, the other seven high.
+                    ?assertEqual(
+                        {ok, [
+                            high,
+                            high,
+                            high,
+                            low,
+                            high,
+                            high,
+                            high,
+                            high
+                        ]},
+                        gpio_exp:read(dec)
+                    ),
+                    Calls = gpio:calls(),
+                    ?assertEqual(
+                        {error, unsupported},
+                        gpio_exp:write(dec, [low, low, low, low, low, low, low, low])
+                    ),
+                    ?assertEqual(Calls, gpio:calls()),
+                    ?assertEqual(
+                        {error, unsupported},
+                        gpio_exp:set_direction(dec, [
+                            input,
+                            input,
+                            input,
+                            input,
+                            input,
+                            input,
+                            input,
+                            input
+                        ])
+                    ),
+                    ?assertEqual(Calls, gpio:calls())
+                after
+                    ok = gpio_exp:stop(Supervisor)
+                end,
+                ok = wait_gpio_closed()
+            after
+                delete_gpio_table()
+            end
+        end}
+    ].
+
 %%%=============================================================================
 %%% Internal private functions
 %%%=============================================================================

@@ -76,6 +76,13 @@ tracked_test_() ->
             {ok, 8} = call(Pid, pin_count),
             ok = gpio_exp_device:stop(Pid)
         end},
+        {"the device answers its IC in the tracked state", fun({_Variant, Params}) ->
+            {ok, Bus} = gpio_exp_i2c:open(Params),
+            ok = i2c:set_reg(Bus, 16#20, ?REG_LEVELS, <<16#00>>),
+            {ok, Pid} = start(#{driver => tracked_driver, name => d3d, bus => Bus}),
+            {ok, test_ic} = call(Pid, ic),
+            ok = gpio_exp_device:stop(Pid)
+        end},
         {"a pin beyond the IC's pins is refused before the driver sees it", fun(
             {_Variant, Params}
         ) ->
@@ -128,6 +135,13 @@ unknown_test_() ->
             {ok, Pid} = start(#{driver => shadow_driver, name => d6b, bus => Bus}),
             ok = call(Pid, {set_directions, [0], input}),
             unknown = state(Pid),
+            ok = gpio_exp_device:stop(Pid)
+        end},
+        {"the device answers its IC in the unknown state", fun({_Variant, Params}) ->
+            {ok, Bus} = gpio_exp_i2c:open(Params),
+            {ok, Pid} = start(#{driver => shadow_driver, name => d6c, bus => Bus}),
+            unknown = state(Pid),
+            {ok, test_ic} = call(Pid, ic),
             ok = gpio_exp_device:stop(Pid)
         end}
     ]).

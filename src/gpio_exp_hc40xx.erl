@@ -35,17 +35,26 @@ truth-table compatibility the driver
 also serves the CD74HC4051 and CD74HC4067, their HCT variants and the 4000-family
 equivalents MC14051B, MC14067B and HEF4067B.
 
-The common line is read as a digital GPIO this change: a channel level is `0` or `1`
-whatever voltage the channel carries. Analog reads need `esp_adc`, which exists on the
-ESP32 only, and are left out. Reading the levels of the multiplexer runs the whole cycle
+The common line, driven and read as a digital GPIO: a channel level is `0` or `1`
+whatever voltage the channel carries. Analog reads through the multiplexer need
+`esp_adc`, which is not supported yet and may be added later. The `common` line must be
+an output-capable MCU line to drive through: on the ESP32, GPIO 34 to 39 are input only.
+Reading the levels of the multiplexer runs the whole cycle
 of channels from 0 to the last, selecting each one and reading `common` once, so a read
 costs the same as reading one pin, and the channel selected last stays connected
 afterwards. A floating channel reads whatever the common line holds; the library cannot
 mark a channel as floating.
 
-The channels are inputs only: `directions/1` answers `input` for every channel, while
-`drive/3` and `set_directions/3` answer `{error, unsupported}`, and there is no pull
-configuration and no polarity register. The select
+The 74HC4051 and 74HC4067 are bilateral switches: every channel and the common line are
+both input and output. The MCU drives `common`, the selected channel carries it, and one
+channel connects to `common` at a time, so a drive is one pin per drive: `drive/3` and
+`set_directions/3` take exactly one channel pin, and any other shape - an empty list,
+several pins, a pin out of range or not an integer - answers `{error, unsupported}`
+without touching a line. While a drive is on, `levels/1` and `driven/1` answer the driven
+shadow with `unknown` on the disconnected channels and make no gpio call, and
+`directions/1` answers `output` at the driven channel and `input` elsewhere. A drive ends
+with `set_direction(Name, Pin, input)`, which makes `common` an input again and forgets
+the level. There is no pull configuration and no polarity register. The select
 lines must not float, the HC input rule, so `init/1` drives them low and holds `enable`
 low, which connects channel 0 at the start.
 """.
@@ -98,7 +107,9 @@ init(#{bus := Handle, lines := Lines, pins := Pins, chips := Chips}) ->
                                         bus => Handle,
                                         lines => Lines,
                                         pins => Pins,
-                                        chips => Chips
+                                        chips => Chips,
+                                        common => input,
+                                        channel => 0
                                     }};
                                 {error, _} = Error ->
                                     Error
@@ -114,32 +125,71 @@ init(#{bus := Handle, lines := Lines, pins := Pins, chips := Chips}) ->
     end.
 
 -doc """
-Reads every channel in order, selecting each one and reading the common line once, and
-answers the channel levels.
+Answers the channel levels: the driven shadow while a drive is on, the read cycle of every
+channel otherwise.
 
 The cycle matters for the cost: one read of the multiplexer or one read of a single pin
 runs the whole cycle of channels 0 to the last, one `read/2` of `common` per channel,
 and the last channel stays selected afterwards. A channel whose common line is floating
-reads `0` or `1` as the line holds it; the library cannot mark it as floating.
+reads `0` or `1` as the line holds it; the library cannot mark it as floating. While a
+drive is on, the answer is the state's level at the driven channel and `unknown` on the
+disconnected channels, with no gpio call: a read would need `common` as an input and
+would end the drive.
 """.
--spec levels(map()) -> {ok, [0 | 1]} | {error, term()}.
-levels(#{bus := Bus, lines := Lines, pins := Pins}) ->
-    read_channels(0, Pins, Bus, Lines, []).
+-spec levels(map()) -> {ok, [0 | 1 | unknown]} | {error, term()}.
+levels(#{bus := Bus, lines := Lines, pins := Pins, common := Common, channel := Channel} = State) ->
+    case Common =:= output of
+        true ->
+            Level = maps:get(level, State, unknown),
+            {ok, [
+                case Pin of
+                    Channel -> Level;
+                    _ -> unknown
+                end
+             || Pin <- lists:seq(0, Pins - 1)
+            ]};
+        false ->
+            read_channels(0, Pins, Bus, Lines, [])
+    end.
 
 -doc """
-Answers `unknown` for every channel: driving through the multiplexer is left out this
-change, and the channels are inputs only.
+Answers the driven shadow: the level of the channel a drive carries and `unknown` on the
+disconnected channels, or `unknown` for every channel before the first drive.
 """.
 -spec driven(map()) -> {ok, [0 | 1 | unknown]}.
-driven(#{pins := Pins}) ->
-    {ok, lists:duplicate(Pins, unknown)}.
+driven(#{pins := Pins, common := Common, channel := Channel} = State) ->
+    case Common =:= output of
+        true ->
+            Level = maps:get(level, State, unknown),
+            {ok, [
+                case Pin of
+                    Channel -> Level;
+                    _ -> unknown
+                end
+             || Pin <- lists:seq(0, Pins - 1)
+            ]};
+        false ->
+            {ok, lists:duplicate(Pins, unknown)}
+    end.
 
 -doc """
-Answers `input` for every channel: the channels are inputs only.
+Answers the directions: while a drive is on, `output` at the driven channel and `input`
+elsewhere - the common line is the one output - and `input` for every channel otherwise.
 """.
--spec directions(map()) -> {ok, [input]}.
-directions(#{pins := Pins}) ->
-    {ok, lists:duplicate(Pins, input)}.
+-spec directions(map()) -> {ok, [input | output]}.
+directions(#{pins := Pins, common := Common, channel := Channel}) ->
+    case Common =:= output of
+        true ->
+            {ok, [
+                case Pin of
+                    Channel -> output;
+                    _ -> input
+                end
+             || Pin <- lists:seq(0, Pins - 1)
+            ]};
+        false ->
+            {ok, lists:duplicate(Pins, input)}
+    end.
 
 -doc """
 Answers `{error, unsupported}`: the multiplexer has no pull resistors.
@@ -156,18 +206,99 @@ polarity(_State) ->
     {error, unsupported}.
 
 -doc """
-Answers `{error, unsupported}`: driving through the multiplexer is left out this
-change.
+Drives one channel: selects it, puts the level on the common line and makes `common` an
+output.
+
+The order is the safe one: the select bits and the low `enable` first, so the level
+cannot reach the previously selected channel, then the level on `common` - which the
+`gpio` module accepts while `common` is still an input, writing the output latch only -
+and then `common` made an output. Any other shape - an empty list, several pins, a pin
+out of range or not an integer - answers `{error, unsupported}` without touching a line,
+one channel connecting to `common` at a time.
 """.
--spec drive([non_neg_integer()], 0 | 1, map()) -> {error, unsupported}.
+-spec drive([non_neg_integer()], 0 | 1, map()) -> {ok, map()} | {error, term()}.
+drive([Pin], Level, #{bus := Bus, lines := Lines, pins := Pins, common := Common} = State) when
+    is_integer(Pin), Pin >= 0, Pin < Pins, Level =:= 0 orelse Level =:= 1
+->
+    case select(Pin, Bus, Lines) of
+        ok ->
+            CommonLine = maps:get(common, Lines),
+            case gpio_exp_gpio:set_level(Bus, CommonLine, Level) of
+                ok ->
+                    case Common =:= output of
+                        true ->
+                            {ok, State#{common => output, level => Level, channel => Pin}};
+                        false ->
+                            case gpio_exp_gpio:set_direction(Bus, CommonLine, output) of
+                                ok ->
+                                    {ok, State#{common => output, level => Level, channel => Pin}};
+                                {error, _} = Error ->
+                                    Error
+                            end
+                    end;
+                {error, _} = Error ->
+                    Error
+            end;
+        {error, _} = Error ->
+            Error
+    end;
 drive(_Pins, _Level, _State) ->
     {error, unsupported}.
 
 -doc """
-Answers `{error, unsupported}`: the channels are inputs only, and the chip has no
-direction hardware.
+Makes one channel's direction: selecting it and driving it is the same sequence a drive
+makes, so `set_directions([Pin], output, State)` selects the pin, puts the remembered
+level on `common` - `0` where no drive has run - and makes `common` an output.
+
+`set_directions([Pin], input, State)` ends a drive: `common` is made an input again and
+the level is forgotten, while the channel stays selected. A state that already has
+`common` as an input is answered unchanged, with no gpio call. Any other shape - an
+empty list, several pins, a pin out of range - answers `{error, unsupported}` without
+touching a line.
 """.
--spec set_directions([non_neg_integer()], input | output, map()) -> {error, unsupported}.
+-spec set_directions([non_neg_integer()], input | output, map()) -> {ok, map()} | {error, term()}.
+set_directions(
+    [Pin], output, #{bus := Bus, lines := Lines, pins := Pins, common := Common} = State
+) when
+    is_integer(Pin), Pin >= 0, Pin < Pins
+->
+    Level = maps:get(level, State, 0),
+    case select(Pin, Bus, Lines) of
+        ok ->
+            CommonLine = maps:get(common, Lines),
+            case gpio_exp_gpio:set_level(Bus, CommonLine, Level) of
+                ok ->
+                    case Common =:= output of
+                        true ->
+                            {ok, State#{common => output, level => Level, channel => Pin}};
+                        false ->
+                            case gpio_exp_gpio:set_direction(Bus, CommonLine, output) of
+                                ok ->
+                                    {ok, State#{common => output, level => Level, channel => Pin}};
+                                {error, _} = Error ->
+                                    Error
+                            end
+                    end;
+                {error, _} = Error ->
+                    Error
+            end;
+        {error, _} = Error ->
+            Error
+    end;
+set_directions(
+    [Pin], input, #{bus := Bus, lines := Lines, pins := Pins, common := Common} = State
+) when
+    is_integer(Pin), Pin >= 0, Pin < Pins
+->
+    case Common =:= input of
+        true ->
+            {ok, State};
+        false ->
+            case gpio_exp_gpio:set_direction(Bus, maps:get(common, Lines), input) of
+                ok -> {ok, maps:remove(level, State#{common => input})};
+                {error, _} = Error -> Error
+            end
+    end;
 set_directions(_Pins, _Direction, _State) ->
     {error, unsupported}.
 

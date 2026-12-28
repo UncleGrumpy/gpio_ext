@@ -41,8 +41,9 @@ expander of a board, and the pins of each are read and set by name, from plain E
 The read-back column says whether the IC's output state can be read from the chip; an IC that
 cannot is served from the driver's shadow, which starts at the `initial` bitmap of the
 configuration, and `inputs only` marks a chip whose pins are all inputs, which the driver reads
-from the chip. The GPIO-driven chips sit on no board of the pin function maps: their configuration
-names the MCU lines they are wired to. 
+from the chip. The 74HC4051 and 74HC4067 take one-pin drives through the common line and read back
+their inputs only, the driven level answered from the driver's shadow. The GPIO-driven chips sit
+on no board of the pin function maps: their configuration names the MCU lines they are wired to. 
 
 ## Where the expanders are found
 
@@ -236,8 +237,12 @@ The calls:
 
 - `read/2` and `read/1`, the actual level of the line: `high`, `low` or `undefined`
 - `digital_read/2`, the level as `0`, `1` or `undefined`
-- `write/3` and `write/2`, drive a level (`high`, `low`, `0` or `1`) and make the pin an output
-- `set_direction/3` and `set_direction/2`, input or output
+- `write/3` and `write/2`, drive a level (`high`, `low`, `0` or `1`) and make the pin an output;
+  `write/2` answers `{error, unsupported}` for the 74HC138 and the two multiplexers, before
+  anything is driven
+- `set_direction/3` and `set_direction/2`, input or output; `set_direction/2` answers
+  `{error, unsupported}` for the 74HC138 and the two multiplexers, before anything is made an
+  output or an input
 - `get_direction/2` and `get_direction/1`, the direction of one pin or of every pin
 - `set_pin_pull/3` and `set_pin_pull/2`, where the IC has pull resistors; `floating` is accepted
   for `none`
@@ -298,7 +303,8 @@ stand-ins in `test/`; no test reaches hardware.
 
 - interrupt pins and the event messages they would send
 - polling with a listener process
-- analog reads of a multiplexer's common line (`esp_adc`) and driving through a multiplexer
+- analog reads through a multiplexer (`esp_adc`), which are not supported yet and may be added
+  later
 - the 74HC4052/4053 switches
 - configuring the 74HC138's enable pins and the 74HC165's `clk_inh`
 - the PWM and ADC commands of the CH32V003's firmware

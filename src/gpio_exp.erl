@@ -290,7 +290,7 @@ board's map there in your build of the header to include a custom function map; 
 | `not_started` | every call by name | No device is registered under the name |
 | `timeout` | every call | The device did not answer within five seconds |
 | `{invalid_value, Key, Value}` | the API | A pin that is not a pin of the IC, a level other than `high`, `low`, `0` or `1`, a direction, pull or active level the API does not know, or a list of another length than the IC has pins or that is no list; `Value` is the term refused |
-| `unsupported` | `get_pull/1,2`, `set_pin_pull/2,3`, `set_direction/2,3`, `get_active/1,2`, `set_active/2,3` | The IC has no pull hardware or no active-level register, no resistor for the pull named, or no way to make the direction named |
+| `unsupported` | `write/2`, `get_pull/1,2`, `set_pin_pull/2,3`, `set_direction/2,3`, `get_active/1,2`, `set_active/2,3` | The IC has no pull hardware or no active-level register, no resistor for the pull named, no way to make the direction named, or takes one pin per drive |
 | `{unavailable, Why}` | every call by name | The device is up and its driver has never started; it is being retried every `retry_ms` |
 | `{i2c_error, Why}` | an I2C expander call | The I2C transfer failed; `Why` is the underlying cause `m:gpio_exp_i2c` documents |
 | `{gpio_error, Why}` | a GPIO-driven expander call | A GPIO line operation failed; `Why` is the underlying cause `m:gpio_exp_gpio` documents |
@@ -716,16 +716,31 @@ pin 0, its second the level of pin 1, and so on. `Levels` has one entry per pin,
 `0` or `1`, the union of AtomVM's `gpio:set_level/3`: a term that is not a list, or a list of
 another length than the IC has pins, answers `{error, {invalid_value, level, Levels}}`, and an entry
 that is none of them answers `{error, {invalid_value, level, Entry}}` - both before anything is
-written. The pins driven high are driven first, then the ones driven low, each group in the one
-order `write/3` drives in. The errors are `write/3`'s.
+written. On an IC that takes one pin per drive - the 74HC138 and the two multiplexers,
+`gpio_exp_config:single_pin_drive/1` - the call answers `{error, unsupported}` before any pin is
+driven, because a whole-expander drive cannot happen one channel at a time; drive the pins one by
+one with `write/3`. The pins driven high are driven first, then the ones driven low, each group in
+the one order `write/3` drives in. The errors are `write/3`'s.
 """.
 -spec write(Name :: name(), Levels :: [level() | 0 | 1]) -> ok | {error, term()}.
 write(Name, Levels) ->
     case pin_count(Name) of
         {ok, Pins} ->
             case check_list(Levels, level, fun is_write_level/1, Pins) of
-                ok -> write_groups(Name, split_levels([to_bit(L) || L <- Levels]));
-                {error, _} = Error -> Error
+                ok ->
+                    case ic_of(Name) of
+                        {ok, Ic} ->
+                            case gpio_exp_config:single_pin_drive(Ic) of
+                                true ->
+                                    {error, unsupported};
+                                false ->
+                                    write_groups(Name, split_levels([to_bit(L) || L <- Levels]))
+                            end;
+                        {error, _} = Error ->
+                            Error
+                    end;
+                {error, _} = Error ->
+                    Error
             end;
         {error, _} = Error ->
             Error
@@ -797,9 +812,12 @@ Makes every pin an input or an output, pin 0 first.
 Arity 2 with a list is the whole expander. The list is pin 0 first, one direction per pin, each
 `input` or `output`: a term that is not a list, or a list of another length than the IC has pins,
 answers `{error, {invalid_value, direction, Directions}}`, and an entry that is neither answers
-`{error, {invalid_value, direction, Entry}}` - both before anything is written. The outputs are made
-first, then the inputs, each group in the one order `set_direction/3` makes them in. The errors are
-`set_direction/3`'s.
+`{error, {invalid_value, direction, Entry}}` - both before anything is written. On an IC that takes
+one pin per drive - the 74HC138 and the two multiplexers, `gpio_exp_config:single_pin_drive/1` - the
+call answers `{error, unsupported}` before any pin is made an output or an input, because a
+whole-expander direction change cannot happen one channel at a time; make the pins one by one with
+`set_direction/3`. The outputs are made first, then the inputs, each group in the one order
+`set_direction/3` makes them in. The errors are `set_direction/3`'s.
 """.
 -spec set_direction(Name :: name(), Directions :: [direction()]) -> ok | {error, term()}.
 set_direction(Name, Directions) ->
@@ -807,10 +825,20 @@ set_direction(Name, Directions) ->
         {ok, Pins} ->
             case check_list(Directions, direction, fun is_direction/1, Pins) of
                 ok ->
-                    {Ins, Outs} = split_by(Directions, input, output),
-                    case call(Name, {set_directions, Outs, output}) of
-                        ok -> call(Name, {set_directions, Ins, input});
-                        {error, _} = Error -> Error
+                    case ic_of(Name) of
+                        {ok, Ic} ->
+                            case gpio_exp_config:single_pin_drive(Ic) of
+                                true ->
+                                    {error, unsupported};
+                                false ->
+                                    {Ins, Outs} = split_by(Directions, input, output),
+                                    case call(Name, {set_directions, Outs, output}) of
+                                        ok -> call(Name, {set_directions, Ins, input});
+                                        {error, _} = Error -> Error
+                                    end
+                            end;
+                        {error, _} = Error ->
+                            Error
                     end;
                 {error, _} = Error ->
                     Error
@@ -1176,6 +1204,11 @@ fill_functions(Sparse, Pin, Pins, Acc) ->
 -spec pin_count(name()) -> {ok, pos_integer()} | {error, term()}.
 pin_count(Name) ->
     call(Name, pin_count).
+
+%% The ic of a device's IC line, which the device answers in either state.
+-spec ic_of(name()) -> {ok, ic()} | {error, term()}.
+ic_of(Name) ->
+    call(Name, ic).
 
 %% A pin of an IC with `Pins` pins: a non-negative integer below the count.
 -spec pin_ok(term(), pos_integer()) -> ok | {error, {invalid_value, pin, term()}}.
