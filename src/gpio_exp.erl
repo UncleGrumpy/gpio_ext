@@ -63,6 +63,12 @@ IC's output state can be read back from the chip, or only lives in the driver's 
 | `aw9523b` | Awinic AW9523B | 16 | `16#58..16#5B` | yes |
 | `ch32v003` | WCH CH32V003 with Waveshare's expander firmware | 8 | `16#24`, fixed | no |
 | `ch422g` | WCH CH422G | 12 | `16#24`, fixed | no |
+| `hc138` | 74HC138 3-to-8 decoder | 8 | GPIO lines | no |
+| `hc164` | 74HC164 8-bit shift register | 8 | GPIO lines | no |
+| `hc165` | 74HC165 8-bit shift register | 8 | GPIO lines | inputs only |
+| `hc4051` | 74HC4051 8-channel multiplexer | 8 | GPIO lines | inputs only |
+| `hc4067` | 74HC4067 16-channel multiplexer | 16 | GPIO lines | inputs only |
+| `hc595` | 74HC595 8-bit shift register | 8 | GPIO lines | no |
 | `mcp23008` | Microchip MCP23008 | 8 | `16#20..16#27` | yes |
 | `mcp23017` | Microchip MCP23017 | 16 | `16#20..16#27` | yes |
 | `mcp23018` | Microchip MCP23018 | 16 | `16#20..16#27` | yes |
@@ -112,9 +118,13 @@ instead; `optional => true` keeps an absent IC from failing `start/1`, and chang
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `i2c` | map or `t:i2c_bus/0` | The parameters of the bus the library opens, or a bus the application opened, which the library keeps and never closes |
+| `gpio` | map | The parameters of the `gpio` module, for GPIO-driven ICs; empty today |
+| `board` | atom | A board whose pin functions `gpio_exp_boards` knows, or `custom` |
+| `pin_functions` | map | Custom pin functions per expander identity, merged over the board's |
 | `expanders` | non-empty list of maps | One expander per map, in start order |
 
-The `i2c` key is required, and no other key is accepted. The map of `i2c`:
+The `i2c` key is required for an I2C expander, `gpio` is independent of it, and no other key is
+accepted. A GPIO-driven expander needs `gpio`. The map of `i2c`:
 
 | Key | Valid | Meaning |
 | --- | --- | --- |
@@ -131,10 +141,17 @@ among them. An expander's map:
 | --- | --- | --- | --- |
 | `ic` | required | an atom `ic_list/0` lists | Selects the driver module and the IC's defaults |
 | `name` | required | atom | The registered name of the device, unique in the configuration |
-| `address` | the IC's | `0..127` | The 7-bit I2C address; the PI4IOE5V6408 has no default, so its map names one |
-| `initial` | the IC's, else `0` | `0 .. 2^pins - 1` | What the first drive of an IC that cannot be read back writes for the pins it does not name |
+| `address` | the IC's | `0..127` | The 7-bit I2C address; the PI4IOE5V6408 has no default, so its map names one; refused on a GPIO-driven IC |
+| `lines` | required for a GPIO-driven IC | map of role to line | The GPIO lines of the IC's roles; refused on an I2C IC |
+| `chips` | `1` | positive integer; more than 1 on a chainable IC only | The number of chained ICs; `pins` is that many times the IC's base count |
+| `initial` | the IC's, else `0` | `0 .. 2^pins - 1` | What the first drive of an IC that cannot be read back writes for the pins it does not name; refused on a GPIO-driven IC |
 | `optional` | `false` | boolean | An IC absent at start does not fail `start/1` |
 | `retry_ms` | `5000` | integer, at least `50` | The time between two attempts to start the driver again |
+
+The map of `board` and `pin_functions` goes from an expander identity to the functions of its pins:
+an I2C expander is identified by `{Ic, Address}`, a GPIO-driven one by its `name`; a custom entry
+wins over the board's per pin, a board entry naming no configured expander is ignored, and a custom
+entry naming none is refused.
 
 A wrong configuration starts nothing, and `start/1` and `start_link/1` answer the parser's error as
 it is:
@@ -143,18 +160,35 @@ it is:
 | --- | --- |
 | the configuration is not a map | `{invalid_value, config, Config}` |
 | a key of either level is unknown | `{unknown_key, Key}` |
-| `i2c` missing | `{missing, {config, i2c}}` |
+| an I2C expander without `i2c` | `{missing, {config, i2c}}` |
+| a GPIO-driven expander without `gpio` | `{missing, gpio}` |
+| `gpio` not a map | `{invalid_value, gpio, Value}` |
+| a key of `gpio` | `{unknown_key, {gpio, Key}}` |
+| `board` not an atom | `{invalid_value, board, Value}` |
+| `board` neither one of the boards nor `custom` | `{unknown_board, Board}` |
+| `pin_functions` not a map | `{invalid_value, pin_functions, Value}` |
+| a key of `pin_functions` of the wrong shape | `{invalid_value, pin_functions, Key}` |
+| a key of `pin_functions` naming no expander | `{unknown_expander, Key}` |
+| a custom pin not a non-negative integer below the IC's pins | `{invalid_value, pin, Pin}` |
+| a custom pin function not an atom | `{invalid_value, function, Value}` |
 | `expanders` missing | `{missing, expanders}` |
 | `expanders` not a non-empty list of maps | `{invalid_value, expanders, Value}` |
 | an expander is not a map | `{invalid_value, expander, Value}` |
 | `ic` absent from an expander | `no_ic` |
 | `name` absent from an expander | `no_name` |
 | two expanders with the same `name` | `{duplicate_name, Name}` |
+| two expanders naming one line | `{duplicate_line, Line}` |
 | `ic` not an atom of the registry | `{invalid_value, ic, Value}` |
 | `name` not an atom | `{invalid_value, name, Value}` |
 | `address` of the wrong type or range | `{invalid_value, address, Value}` |
 | `address` absent and the IC has none | `{missing, address}` |
+| `address` or `initial` given to a GPIO-driven IC | `{invalid_value, address, Value}`, `{invalid_value, initial, Value}` |
 | `initial` out of the IC's range | `{invalid_value, initial, Value}` |
+| `lines` given to an I2C IC, or not a map | `{invalid_value, lines, Value}` |
+| a role of `lines` neither required nor optional | `{unknown_key, {lines, Role}}` |
+| a required role of `lines` absent | `{missing, {lines, Role}}` |
+| a line of the wrong shape | `{invalid_value, {lines, Role}, Value}` |
+| `chips` not a positive integer, or more than 1 on a non-chainable IC | `{invalid_value, chips, Value}` |
 | `optional` not a boolean | `{invalid_value, optional, Value}` |
 | `retry_ms` below `50`, or not an integer | `{invalid_value, retry_ms, Value}` |
 | `i2c` neither a parameter map nor a bus handle | `{invalid_value, i2c, Value}` |

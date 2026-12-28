@@ -35,6 +35,13 @@
 %% `-include_lib("gpio_exp/include/pin_function_map.hrl")`, which
 %% resolves through the code path into the installed dependency; the bare
 %% `-include` form resolves only from this project's own directory.
+%%
+%% The `custom` board selects the map of `PIN_FUNCTIONS_CUSTOM` below. It is empty
+%% until a custom board's map, in the same shape as the maps here, is put there;
+%% the `pin_functions` configuration key is merged over it per pin, so the config
+%% needs `pin_functions` only for overrides when this macro holds the board's map.
+
+-define(PIN_FUNCTIONS_CUSTOM, #{}).
 
 %% M5Stack Tab 5, two PI4IOE5V6408 at 0x43 and 0x44. Sources: the
 %% M5Tab5-UserDemo factory firmware

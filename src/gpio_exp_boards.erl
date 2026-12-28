@@ -26,7 +26,8 @@ The pin function maps of the boards `gpio_exp` knows.
 A board's map goes from each expander on the board to the functions of its pins, each pin naming
 what it does on that board. The maps are in `include/pin_function_map.hrl`, one macro per board,
 with the source of every board's facts beside it. Three boards have a map: `tab5`,
-`tlora_pager` and `waveshare_s3_cam`.
+`tlora_pager` and `waveshare_s3_cam`. The `custom` board answers the map of the
+`PIN_FUNCTIONS_CUSTOM` macro of the same header, empty until a custom map is put there.
 """.
 -export([boards/0, map/1]).
 -export_type([board/0, pin_function_map/0]).
@@ -62,7 +63,9 @@ boards() ->
 -doc """
 The pin function map of a board.
 
-`{error, {unknown_board, Board}}` when the atom is not one of the boards `boards/0` lists.
+One of the boards `boards/0` lists, or `custom` for the map of the
+`PIN_FUNCTIONS_CUSTOM` macro. Any other atom answers
+`{error, {unknown_board, Board}}`.
 """.
 -spec map(Board :: board()) -> {ok, pin_function_map()} | {error, {unknown_board, atom()}}.
 map(tab5) ->
@@ -71,6 +74,8 @@ map(tlora_pager) ->
     {ok, board_map(tlora_pager)};
 map(waveshare_s3_cam) ->
     {ok, board_map(waveshare_s3_cam)};
+map(custom) ->
+    {ok, board_map(custom)};
 map(Board) ->
     {error, {unknown_board, Board}}.
 
@@ -79,4 +84,5 @@ map(Board) ->
 -spec board_map(Board :: board()) -> pin_function_map().
 board_map(tab5) -> ?PIN_FUNCTIONS_TAB5;
 board_map(tlora_pager) -> ?PIN_FUNCTIONS_TLORA_PAGER;
-board_map(waveshare_s3_cam) -> ?PIN_FUNCTIONS_WAVESHARE_S3_CAM.
+board_map(waveshare_s3_cam) -> ?PIN_FUNCTIONS_WAVESHARE_S3_CAM;
+board_map(custom) -> ?PIN_FUNCTIONS_CUSTOM.

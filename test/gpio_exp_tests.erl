@@ -474,7 +474,7 @@ every_call_test_() ->
                 every_call(Ic, Params)
             end}
         }
-     || Ic <- gpio_exp:ic_list()
+     || Ic <- i2c_ics()
     ]).
 
 -spec ic_list_test() -> ok.
@@ -822,6 +822,20 @@ values_test_() ->
 -spec config([map()], map()) -> map().
 config(Expanders, Params) ->
     #{i2c => Params, expanders => Expanders}.
+
+%% @private
+%% The I2C-driven ICs, the ones these cases can start: an I2C-shaped configuration gives
+%% each an address on a bus. The GPIO-driven ICs have their tree-level cases in the suites
+%% of their drivers.
+-spec i2c_ics() -> [atom()].
+i2c_ics() ->
+    [Ic || Ic <- gpio_exp:ic_list(), not lists:member(Ic, gpio_ics())].
+
+%% @private
+%% The ICs driven over GPIO lines, the ones without an I2C address.
+-spec gpio_ics() -> [atom()].
+gpio_ics() ->
+    [hc138, hc164, hc165, hc4051, hc4067, hc595].
 
 %% @private
 %% Opens the bus of a variant, for the tests that seed the register file before the

@@ -105,6 +105,14 @@ waveshare_s3_cam_test_() ->
         end}
     ].
 
+-spec custom_test_() -> [tuple()].
+custom_test_() ->
+    [
+        {"the custom board answers the PIN_FUNCTIONS_CUSTOM map", fun() ->
+            ?assertEqual({ok, #{}}, gpio_exp_boards:map(custom))
+        end}
+    ].
+
 -spec unknown_test_() -> [tuple()].
 unknown_test_() ->
     [

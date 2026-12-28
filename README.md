@@ -64,6 +64,14 @@ configuration.
 
 The rest are the classic expanders of I2C breakout boards and add-on modules.
 
+## Board pin functions
+
+The `board` key accepts `custom` for a board the header does not know. Its map is the
+`PIN_FUNCTIONS_CUSTOM` macro of `include/pin_function_map.hrl`, empty by default: put the board's
+map there in your build of the header to include a custom function map, and the `pin_functions`
+configuration key then only overrides its pins. Without a header map, pass the whole map with
+`pin_functions`.
+
 ## Features
 
 - One `gen_statem` per expander under a supervisor: a crashed device is restarted with everything

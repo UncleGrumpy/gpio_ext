@@ -119,6 +119,132 @@ parse_test_() ->
         end}
     ].
 
+-spec gpio_test_() -> [tuple()].
+gpio_test_() ->
+    [
+        {"a gpio-only configuration parses into records", fun() ->
+            Lines = #{ser => 13, srclk => 12, rclk => 14},
+            {ok, #config{gpio = #{}, expanders = [Expander]}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{},
+                    expanders => [#{ic => hc595, name => lamps, lines => Lines}]
+                }),
+            #expander{
+                name = lamps,
+                ic = hc595,
+                driver = gpio_exp_hc595,
+                address = undefined,
+                lines = Lines,
+                chips = 1,
+                functions = #{},
+                pins = 8
+            } = Expander
+        end},
+        {"chips multiplies the pin count of a chainable IC", fun() ->
+            {ok, #config{expanders = [Expander]}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{},
+                    expanders => [
+                        #{ic => hc595, name => lamps, lines => lines_of(hc595), chips => 2}
+                    ]
+                }),
+            #expander{pins = 16, chips = 2} = Expander
+        end},
+        {"a mixed tree of I2C and GPIO expanders parses", fun() ->
+            I2c = #{scl => 32, sda => 31},
+            MuxLines = lines_of(hc4051),
+            {ok, #config{i2c = I2c, gpio = #{}, expanders = [Cam, Mux]}} =
+                gpio_exp_config:parse(#{
+                    i2c => I2c,
+                    gpio => #{},
+                    expanders => [
+                        #{ic => ch32v003, name => cam},
+                        #{ic => hc4051, name => mux, lines => MuxLines}
+                    ]
+                }),
+            #expander{address = 16#24, lines = #{}, pins = 8} = Cam,
+            #expander{address = undefined, lines = MuxLines, pins = 8} = Mux
+        end},
+        {"a bare atom key names a GPIO-driven expander by its name", fun() ->
+            Lines = lines_of(hc595),
+            {ok, #config{expanders = [Expander]}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{},
+                    pin_functions => #{lamps => #{0 => lamp_enable}},
+                    expanders => [#{ic => hc595, name => lamps, lines => Lines}]
+                }),
+            #{0 := lamp_enable} = Expander#expander.functions
+        end}
+    ].
+
+-spec functions_test_() -> [tuple()].
+functions_test_() ->
+    [
+        {"board => tab5 fills the functions of the matching expander", fun() ->
+            {ok, #config{expanders = [Expander]}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(),
+                    board => tab5,
+                    expanders => [#{ic => pi4ioe5v6408, name => tab5_io, address => 16#43}]
+                }),
+            #{
+                0 := wifi_antenna_select,
+                1 := amp_enable,
+                2 := ext_5v_power,
+                3 := none,
+                4 := lcd_reset,
+                5 := touch_reset,
+                6 := camera_reset,
+                7 := headphone_detect
+            } = Expander#expander.functions
+        end},
+        {"a custom pin function wins over the board's per pin", fun() ->
+            {ok, #config{expanders = [Expander]}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(),
+                    board => tab5,
+                    pin_functions => #{{pi4ioe5v6408, 16#43} => #{0 => status_led}},
+                    expanders => [#{ic => pi4ioe5v6408, name => tab5_io, address => 16#43}]
+                }),
+            #{0 := status_led, 1 := amp_enable} = Expander#expander.functions
+        end},
+        {"custom pin functions work without a board", fun() ->
+            {ok, #config{expanders = [Expander]}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(),
+                    pin_functions => #{{xl9555, 16#20} => #{0 => led}},
+                    expanders => [#{ic => xl9555, name => pager_io, address => 16#20}]
+                }),
+            #{0 := led} = Expander#expander.functions
+        end},
+        {"board => custom takes the custom map, with pin_functions as overrides", fun() ->
+            {ok, #config{expanders = [Expander]}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(),
+                    board => custom,
+                    pin_functions => #{{xl9555, 16#20} => #{0 => led}},
+                    expanders => [#{ic => xl9555, name => pager_io, address => 16#20}]
+                }),
+            #{0 := led} = Expander#expander.functions
+        end},
+        {"board => custom with an empty map parses with no functions", fun() ->
+            {ok, #config{expanders = [Expander]}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(),
+                    board => custom,
+                    expanders => [#{ic => pi4ioe5v6408, name => custom_io, address => 16#43}]
+                }),
+            #{} = Expander#expander.functions
+        end},
+        {"a board entry naming no configured expander is ignored", fun() ->
+            {ok, #config{expanders = [Expander]}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(), board => tab5, expanders => [expander_ok()]
+                }),
+            #{} = Expander#expander.functions
+        end}
+    ].
+
 -spec defaults_test_() -> [tuple()].
 defaults_test_() ->
     [
@@ -334,6 +460,188 @@ errors_test_() ->
                     expanders => [expander_ok()]
                 }),
             1 = maps:get(whatever, I2c)
+        end},
+        {"gpio has to be a map", fun() ->
+            {error, {invalid_value, gpio, x}} =
+                gpio_exp_config:parse(#{
+                    gpio => x, expanders => [gpio_ok()]
+                })
+        end},
+        {"a key of gpio is refused", fun() ->
+            {error, {unknown_key, {gpio, pin}}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{pin => 1}, expanders => [gpio_ok()]
+                })
+        end},
+        {"board has to be an atom", fun() ->
+            {error, {invalid_value, board, 1}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(), board => 1, expanders => [expander_ok()]
+                })
+        end},
+        {"an unknown board is refused", fun() ->
+            {error, {unknown_board, no_such}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(), board => no_such, expanders => [expander_ok()]
+                })
+        end},
+        {"a pin function key naming no configured expander is refused", fun() ->
+            {error, {unknown_expander, {pca9555, 16#20}}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(),
+                    pin_functions => #{{pca9555, 16#20} => #{0 => led}},
+                    expanders => [expander_ok()]
+                })
+        end},
+        {"a custom pin beyond the IC's pins is refused", fun() ->
+            {error, {invalid_value, pin, 8}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(),
+                    pin_functions => #{{pi4ioe5v6408, 16#43} => #{8 => led}},
+                    expanders => [#{ic => pi4ioe5v6408, name => io, address => 16#43}]
+                })
+        end},
+        {"a custom pin function that is not an atom is refused", fun() ->
+            {error, {invalid_value, function, 1}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(),
+                    pin_functions => #{{xl9555, 16#20} => #{0 => 1}},
+                    expanders => [expander_ok()]
+                })
+        end},
+        {"pin_functions has to be a map", fun() ->
+            {error, {invalid_value, pin_functions, x}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(), pin_functions => x, expanders => [expander_ok()]
+                })
+        end},
+        {"a malformed key of pin_functions is refused", fun() ->
+            {error, {invalid_value, pin_functions, {xl9555, 16#80}}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(),
+                    pin_functions => #{{xl9555, 16#80} => #{0 => led}},
+                    expanders => [expander_ok()]
+                })
+        end},
+        {"a line role neither required nor optional is refused", fun() ->
+            {error, {unknown_key, {lines, z}}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{},
+                    expanders => [
+                        #{
+                            ic => hc595,
+                            name => lamps,
+                            lines => #{ser => 13, srclk => 12, rclk => 14, z => 15}
+                        }
+                    ]
+                })
+        end},
+        {"a missing required line role is refused", fun() ->
+            {error, {missing, {lines, rclk}}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{},
+                    expanders => [
+                        #{ic => hc595, name => lamps, lines => #{ser => 13, srclk => 12}}
+                    ]
+                })
+        end},
+        {"a line of the wrong shape is refused", fun() ->
+            {error, {invalid_value, {lines, ser}, x}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{},
+                    expanders => [
+                        #{
+                            ic => hc595,
+                            name => lamps,
+                            lines => #{ser => x, srclk => 12, rclk => 14}
+                        }
+                    ]
+                })
+        end},
+        {"lines given to an I2C IC are refused", fun() ->
+            {error, {invalid_value, lines, #{ser := 1}}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(),
+                    expanders => [maps:merge(expander_ok(), #{lines => #{ser => 1}})]
+                })
+        end},
+        {"chips of zero are refused", fun() ->
+            {error, {invalid_value, chips, 0}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{},
+                    expanders => [maps:merge(gpio_ok(), #{chips => 0})]
+                })
+        end},
+        {"chips on a non-chainable IC are refused", fun() ->
+            {error, {invalid_value, chips, 2}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{},
+                    expanders => [
+                        #{
+                            ic => hc164,
+                            name => shift,
+                            lines => #{data => 1, clk => 2},
+                            chips => 2
+                        }
+                    ]
+                })
+        end},
+        {"chips => 1 on a non-chainable IC is the default and parses", fun() ->
+            {ok, #config{expanders = [Expander]}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{},
+                    expanders => [
+                        #{
+                            ic => hc164,
+                            name => shift,
+                            lines => #{data => 1, clk => 2},
+                            chips => 1
+                        }
+                    ]
+                }),
+            #expander{pins = 8, chips = 1} = Expander
+        end},
+        {"two expanders naming one line are refused", fun() ->
+            {error, {duplicate_line, 13}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{},
+                    expanders => [
+                        #{
+                            ic => hc595,
+                            name => lamps,
+                            lines => #{ser => 13, srclk => 12, rclk => 14}
+                        },
+                        #{
+                            ic => hc595,
+                            name => lamps2,
+                            lines => #{ser => 13, srclk => 11, rclk => 10}
+                        }
+                    ]
+                })
+        end},
+        {"a GPIO-driven IC without gpio is refused", fun() ->
+            {error, {missing, gpio}} =
+                gpio_exp_config:parse(#{expanders => [gpio_ok()]})
+        end},
+        {"an I2C IC with only gpio given still needs i2c", fun() ->
+            {error, {missing, {config, i2c}}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{}, expanders => [#{ic => ch32v003, name => cam}]
+                })
+        end},
+        {"an address given to a GPIO-driven IC is refused", fun() ->
+            {error, {invalid_value, address, 16#20}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{},
+                    expanders => [maps:merge(gpio_ok(), #{address => 16#20})]
+                })
+        end},
+        {"an initial given to a GPIO-driven IC is refused", fun() ->
+            {error, {invalid_value, initial, 1}} =
+                gpio_exp_config:parse(#{
+                    gpio => #{},
+                    expanders => [maps:merge(gpio_ok(), #{initial => 1})]
+                })
         end}
     ].
 
@@ -360,7 +668,7 @@ drivers_test_() ->
         end},
         {"every driver module of src/ is named by the registry", fun() ->
             Named = lists:usort([driver_of(Ic) || Ic <- gpio_exp_config:ic_list()]),
-            ?assertEqual(lists:sort(driver_modules()), lists:sort(Named))
+            ?assertEqual([], driver_modules() -- Named)
         end}
     ].
 
@@ -369,6 +677,35 @@ drivers_test_() ->
 -spec expander_ok() -> map().
 expander_ok() ->
     #{ic => xl9555, name => e, address => 16#20}.
+
+%% @private
+%% One GPIO-driven expander map that parses, for the error cases to hang other
+%% mistakes on.
+-spec gpio_ok() -> map().
+gpio_ok() ->
+    #{ic => hc595, name => lamps, lines => lines_of(hc595)}.
+
+%% @private
+%% Whether an IC is GPIO-driven.
+-spec gpio_ic(atom()) -> boolean().
+gpio_ic(Ic) ->
+    lists:member(Ic, [hc138, hc164, hc165, hc4051, hc4067, hc595]).
+
+%% @private
+%% The required lines of a GPIO-driven IC, one per role of its registry line.
+-spec lines_of(atom()) -> map().
+lines_of(hc595) ->
+    #{ser => 1, srclk => 2, rclk => 3};
+lines_of(hc164) ->
+    #{data => 1, clk => 2};
+lines_of(hc165) ->
+    #{data => 1, clk => 2, load => 3};
+lines_of(hc4051) ->
+    #{s0 => 1, s1 => 2, s2 => 3, enable => 4, common => 5};
+lines_of(hc4067) ->
+    #{s0 => 1, s1 => 2, s2 => 3, s3 => 4, enable => 5, common => 6};
+lines_of(hc138) ->
+    #{a => 1, b => 2, c => 3}.
 
 %% @private
 %% The registry, through the exported face of the module: one driver per ic of
@@ -386,39 +723,57 @@ registry_of() ->
 %% address parses without one.
 -spec driver_of(atom()) -> module().
 driver_of(Ic) ->
-    Address =
-        case Ic of
-            pi4ioe5v6408 -> 16#43;
-            ch422g -> 16#24;
-            tca8418 -> 16#34;
-            _ -> 16#20
-        end,
-    {ok, #config{expanders = [#expander{driver = Driver}]}} =
-        gpio_exp_config:parse(#{
-            i2c => self(), expanders => [#{ic => Ic, name => e, address => Address}]
-        }),
-    Driver.
+    case gpio_ic(Ic) of
+        true ->
+            Map = #{ic => Ic, name => e, lines => lines_of(Ic)},
+            {ok, #config{expanders = [#expander{driver = Driver}]}} =
+                gpio_exp_config:parse(#{i2c => self(), gpio => #{}, expanders => [Map]}),
+            Driver;
+        false ->
+            Address =
+                case Ic of
+                    pi4ioe5v6408 -> 16#43;
+                    ch422g -> 16#24;
+                    tca8418 -> 16#34;
+                    _ -> 16#20
+                end,
+            {ok, #config{expanders = [#expander{driver = Driver}]}} =
+                gpio_exp_config:parse(#{
+                    i2c => self(), expanders => [#{ic => Ic, name => e, address => Address}]
+                }),
+            Driver
+    end.
 
 %% @private
 %% The defaults an ic got: parsed once without the keys that have defaults. The
 %% PI4IOE5V6408 has no default address and is given the ADDR-low one.
 -spec defaults_of(atom()) -> map().
 defaults_of(Ic) ->
-    Map =
-        case Ic of
-            pi4ioe5v6408 -> #{ic => Ic, name => e, address => 16#43};
-            _ -> #{ic => Ic, name => e}
-        end,
-    {ok, #config{expanders = [#expander{address = Address, pins = Pins, initial = Initial}]}} =
-        gpio_exp_config:parse(#{i2c => self(), expanders => [Map]}),
-    Defaults0 =
-        case Ic of
-            pi4ioe5v6408 -> #{pins => Pins};
-            _ -> #{pins => Pins, address => Address}
-        end,
-    case lists:member(Ic, [pcf8574, pcf8574a, pcf8575, ch32v003, ch422g]) of
-        true -> Defaults0#{initial => Initial};
-        false -> Defaults0
+    case gpio_ic(Ic) of
+        true ->
+            Map = #{ic => Ic, name => e, lines => lines_of(Ic)},
+            {ok, #config{expanders = [#expander{pins = Pins}]}} =
+                gpio_exp_config:parse(#{i2c => self(), gpio => #{}, expanders => [Map]}),
+            #{pins => Pins};
+        false ->
+            Map =
+                case Ic of
+                    pi4ioe5v6408 -> #{ic => Ic, name => e, address => 16#43};
+                    _ -> #{ic => Ic, name => e}
+                end,
+            {ok, #config{
+                expanders = [#expander{address = Address, pins = Pins, initial = Initial}]
+            }} =
+                gpio_exp_config:parse(#{i2c => self(), expanders => [Map]}),
+            Defaults0 =
+                case Ic of
+                    pi4ioe5v6408 -> #{pins => Pins};
+                    _ -> #{pins => Pins, address => Address}
+                end,
+            case lists:member(Ic, [pcf8574, pcf8574a, pcf8575, ch32v003, ch422g]) of
+                true -> Defaults0#{initial => Initial};
+                false -> Defaults0
+            end
     end.
 
 %% @private

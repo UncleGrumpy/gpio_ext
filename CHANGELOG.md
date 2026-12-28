@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     * `ch422g` for the WCH CH422G of the Waveshare ESP32-S3 display boards
     * `tca8418` for the TI TCA8418 keypad scan IC and GPIO expander, the keyboard controller of
       the M5Stack Cardputer Adv
+- `board => custom` and the `PIN_FUNCTIONS_CUSTOM` map of `include/pin_function_map.hrl` for
+  boards the header does not know, with `pin_functions` as per-pin overrides
 - the configuration parser and registry of `gpio_exp_config`: the configuration map
   validated once into records, the per-IC defaults of pins, addresses and initial bitmaps, and the
   registry that maps each `ic` atom to its driver module so a pruned AtomVM image keeps every
