@@ -673,6 +673,20 @@ drivers_test_() ->
         end}
     ].
 
+-spec registry_drivers_test_() -> [tuple()].
+registry_drivers_test_() ->
+    [
+        {"every driver the registry names is in src/", fun() ->
+            Missing = [
+                Driver
+             || Ic <- gpio_exp_config:ic_list(),
+                Driver <- [driver_of(Ic)],
+                not filelib:is_file("src/" ++ atom_to_list(Driver) ++ ".erl")
+            ],
+            ?assertEqual([], Missing)
+        end}
+    ].
+
 %% @private
 %% One expander map that parses, for the error cases to hang other mistakes on.
 -spec expander_ok() -> map().
