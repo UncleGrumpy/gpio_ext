@@ -44,7 +44,10 @@
     name :: atom(),
     ic :: atom(),
     driver :: module(),
-    address :: 0..127,
+    address :: undefined | 0..127,
+    lines = #{} :: #{atom() => term()},
+    chips = 1 :: pos_integer(),
+    functions = #{} :: map(),
     pins :: pos_integer(),
     initial = 0 :: non_neg_integer(),
     retry_ms = ?DEFAULT_RETRY_MS :: pos_integer(),
@@ -57,5 +60,6 @@
     %% The parameters of the bus the library opens, or the handle the caller gave.
     i2c = undefined :: undefined | map(),
     bus = undefined :: undefined | term(),
+    gpio = undefined :: undefined | map(),
     expanders = [] :: [#expander{}]
 }).

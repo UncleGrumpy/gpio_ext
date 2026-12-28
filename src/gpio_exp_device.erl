@@ -331,5 +331,9 @@ new(Expander, Driver, DriverState) ->
     #device{expander = Expander, driver = Driver, driver_state = DriverState}.
 
 -spec env(#expander{}) -> gpio_exp_driver:env().
-env(#expander{bus = Bus, address = Address, pins = Pins, initial = Initial}) ->
-    #{bus => Bus, address => Address, pins => Pins, initial => Initial}.
+env(#expander{bus = Bus, address = Address, pins = Pins, initial = Initial, chips = Chips}) ->
+    Env = #{bus => Bus, pins => Pins, initial => Initial, chips => Chips},
+    case Address of
+        undefined -> Env;
+        _ -> Env#{address => Address}
+    end.
