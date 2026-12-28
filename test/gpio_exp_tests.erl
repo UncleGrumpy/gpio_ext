@@ -21,6 +21,7 @@
 -module(gpio_exp_tests).
 
 -include_lib("eunit/include/eunit.hrl").
+-include("gpio_exp.hrl").
 
 %% The entry point the eunit transform generates for the module.
 -spec test() -> ok | {error, term()}.
@@ -459,6 +460,43 @@ tree_test_() ->
             after
                 ok = gpio_exp:stop(Supervisor)
             end
+        end},
+        {"a mixed tree opens both transports and stamps each expander with its own", fun(
+            {_Variant, Params}
+        ) ->
+            gpio:reset(),
+            gpio:on_close(self()),
+            Expanders = [
+                #{ic => ch32v003, name => t18_cam, address => 16#24},
+                #{
+                    ic => hc595,
+                    name => t18_lamps,
+                    lines => #{ser => 13, srclk => 12, rclk => 14}
+                }
+            ],
+            try
+                i2c:on_close(self()),
+                {ok, Supervisor} = gpio_exp:start_link(#{
+                    i2c => Params, gpio => #{}, expanders => Expanders
+                }),
+                try
+                    ok = gpio_exp:write(t18_cam, 4, high),
+                    {ok, high} = gpio_exp:read(t18_cam, 4),
+                    {error, {unavailable, _}} = gpio_exp:read(t18_lamps, 0),
+                    [Gpio] = gpio:opened(),
+                    [{_Bus, _, _}] = i2c:opened(),
+                    %% The device record's expander carries the gpio handle.
+                    {_, #device{expander = #expander{bus = Gpio}}} = sys:get_state(
+                        whereis(t18_lamps)
+                    )
+                after
+                    ok = gpio_exp:stop(Supervisor)
+                end,
+                ok = wait_bus_closed(),
+                ok = wait_gpio_closed()
+            after
+                delete_gpio_table()
+            end
         end}
     ]).
 
@@ -866,15 +904,6 @@ await_downs([Ref | Rest]) ->
     end.
 
 %% @private
-%% Waits for the close report of the I2C bus the tree owned.
--spec wait_bus_closed() -> ok.
-wait_bus_closed() ->
-    receive
-        {i2c_closed, _} -> ok
-    after 5000 -> erlang:error(stop_timeout)
-    end.
-
-%% @private
 %% The pid a restart registered under `Name`: the old device's 'DOWN' proves the kill
 %% reached the supervisor, and a call to the supervisor queues behind the exit signal
 %% that starts the new device, so `whereis/1` is the new process once the call answers.
@@ -916,6 +945,34 @@ flush() ->
         _ -> flush()
     after 0 ->
         ok
+    end.
+
+%% @private
+%% Deletes the gpio double's table if the test made one.
+-spec delete_gpio_table() -> ok.
+delete_gpio_table() ->
+    case ets:info(gpio_exp_gpio_double) of
+        undefined -> ok;
+        _ -> ets:delete(gpio_exp_gpio_double)
+    end,
+    ok.
+
+%% @private
+%% Waits for the close report of the I2C bus the tree owned.
+-spec wait_bus_closed() -> ok.
+wait_bus_closed() ->
+    receive
+        {i2c_closed, _} -> ok
+    after 5000 -> erlang:error(stop_timeout)
+    end.
+
+%% @private
+%% Waits for the close report of the gpio port the tree owned.
+-spec wait_gpio_closed() -> ok.
+wait_gpio_closed() ->
+    receive
+        {gpio_closed, _} -> ok
+    after 5000 -> erlang:error(stop_timeout)
     end.
 
 %% @private
