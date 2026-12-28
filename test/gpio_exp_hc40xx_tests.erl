@@ -154,14 +154,201 @@ unsupported_test_() ->
                 gpio_exp_hc40xx:driven(State)
             ),
             Calls = gpio:calls(),
-            ?assertEqual({error, unsupported}, gpio_exp_hc40xx:drive([0], 1, State)),
-            ?assertEqual({error, unsupported}, gpio_exp_hc40xx:set_directions([0], input, State)),
             ?assertEqual({error, unsupported}, gpio_exp_hc40xx:pulls(State)),
             ?assertEqual({error, unsupported}, gpio_exp_hc40xx:polarity(State)),
             ?assertEqual({error, unsupported}, gpio_exp_hc40xx:set_pulls([0], up, State)),
             ?assertEqual(
                 {error, unsupported}, gpio_exp_hc40xx:set_polarity([0], inverted, State)
             ),
+            ?assertEqual(Calls, gpio:calls())
+        end)
+    ].
+
+%% MC74HC4051A function table: C B A as a binary number selects X0..X7, A the least
+%% significant, and a high enable turns every switch off. A drive selects the channel,
+%% puts the level on `common` and then makes `common` an output: the level-then-direction
+%% order, so the opposite level never reaches the selected channel.
+-spec drive_test_() -> [tuple()].
+drive_test_() ->
+    [
+        fixture(
+            "drive selects channel 5, drives the common level and makes common an output",
+            fun() ->
+                {ok, Handle} = gpio_exp_gpio:open(#{}),
+                Lines = lines_4051(),
+                {ok, State} = gpio_exp_hc40xx:init(env(Handle, Lines)),
+                {ok, State2} = gpio_exp_hc40xx:drive([5], 1, State),
+                ?assertEqual(
+                    [
+                        %% Channel 5 = 101b, A the LSB: s0 = 1, s1 = 0, s2 = 1.
+                        [Handle, 8, 1],
+                        [Handle, 9, 0],
+                        [Handle, 10, 1],
+                        %% Enable low: the level cannot reach the previous channel.
+                        [Handle, 11, 0],
+                        %% The level is on `common` while it is still an input.
+                        [Handle, 7, 1]
+                    ],
+                    lists:nthtail(4, gpio:calls(set_level))
+                ),
+                ?assertEqual(
+                    [[Handle, 7, output]], lists:nthtail(5, gpio:calls(set_direction))
+                ),
+                #{common := output, level := 1, channel := 5} = State2
+            end
+        ),
+        fixture(
+            "a second drive changes the select bits and the level, common stays an output",
+            fun() ->
+                {ok, Handle} = gpio_exp_gpio:open(#{}),
+                Lines = lines_4051(),
+                {ok, State} = gpio_exp_hc40xx:init(env(Handle, Lines)),
+                {ok, State2} = gpio_exp_hc40xx:drive([5], 1, State),
+                {ok, State3} = gpio_exp_hc40xx:drive([2], 0, State2),
+                ?assertEqual(
+                    [
+                        [Handle, 8, 1],
+                        [Handle, 9, 0],
+                        [Handle, 10, 1],
+                        [Handle, 11, 0],
+                        [Handle, 7, 1],
+                        %% Channel 2 = 010b, A the LSB.
+                        [Handle, 8, 0],
+                        [Handle, 9, 1],
+                        [Handle, 10, 0],
+                        [Handle, 11, 0],
+                        [Handle, 7, 0]
+                    ],
+                    lists:nthtail(4, gpio:calls(set_level))
+                ),
+                %% `common` is already an output: no direction call.
+                ?assertEqual(
+                    [[Handle, 7, output]], lists:nthtail(5, gpio:calls(set_direction))
+                ),
+                #{common := output, level := 0, channel := 2} = State3
+            end
+        ),
+        fixture(
+            "set_directions to output runs the same calls as a drive, level 0 at first",
+            fun() ->
+                {ok, Handle} = gpio_exp_gpio:open(#{}),
+                Lines = lines_4051(),
+                {ok, State} = gpio_exp_hc40xx:init(env(Handle, Lines)),
+                {ok, State2} = gpio_exp_hc40xx:set_directions([3], output, State),
+                ?assertEqual(
+                    [
+                        %% Channel 3 = 011b, A the LSB.
+                        [Handle, 8, 1],
+                        [Handle, 9, 1],
+                        [Handle, 10, 0],
+                        [Handle, 11, 0],
+                        %% The state held no level yet, so the common level is 0.
+                        [Handle, 7, 0]
+                    ],
+                    lists:nthtail(4, gpio:calls(set_level))
+                ),
+                ?assertEqual(
+                    [[Handle, 7, output]], lists:nthtail(5, gpio:calls(set_direction))
+                ),
+                #{common := output, level := 0, channel := 3} = State2
+            end
+        ),
+        fixture(
+            "the MC14067B truth table: D the most significant, 13 = 1101b selects channel 13",
+            fun() ->
+                {ok, Handle} = gpio_exp_gpio:open(#{}),
+                Lines = lines_4067(),
+                {ok, State} = gpio_exp_hc40xx:init(env(Handle, Lines)),
+                {ok, State2} = gpio_exp_hc40xx:drive([13], 1, State),
+                ?assertEqual(
+                    [
+                        [Handle, 8, 1],
+                        [Handle, 9, 0],
+                        [Handle, 10, 1],
+                        [Handle, 11, 1],
+                        [Handle, 12, 0],
+                        [Handle, 7, 1]
+                    ],
+                    lists:nthtail(5, gpio:calls(set_level))
+                ),
+                ?assertEqual(
+                    [[Handle, 7, output]], lists:nthtail(6, gpio:calls(set_direction))
+                ),
+                #{common := output, level := 1, channel := 13} = State2
+            end
+        )
+    ].
+
+%% The shadow answers while a drive is on: the state's level at the driven channel,
+%% `unknown` on the disconnected channels, no gpio call; and the drive ends with the
+%% common line back to input, the level forgotten.
+-spec shadow_test_() -> [tuple()].
+shadow_test_() ->
+    [
+        fixture(
+            "while driving, levels, driven and directions answer the shadow with no call",
+            fun() ->
+                {ok, Handle} = gpio_exp_gpio:open(#{}),
+                Lines = lines_4051(),
+                {ok, State} = gpio_exp_hc40xx:init(env(Handle, Lines)),
+                {ok, State2} = gpio_exp_hc40xx:drive([2], 0, State),
+                Calls = gpio:calls(),
+                ?assertEqual(
+                    {ok, [unknown, unknown, 0, unknown, unknown, unknown, unknown, unknown]},
+                    gpio_exp_hc40xx:levels(State2)
+                ),
+                ?assertEqual(
+                    {ok, [unknown, unknown, 0, unknown, unknown, unknown, unknown, unknown]},
+                    gpio_exp_hc40xx:driven(State2)
+                ),
+                ?assertEqual(
+                    {ok, [input, input, output, input, input, input, input, input]},
+                    gpio_exp_hc40xx:directions(State2)
+                ),
+                ?assertEqual(Calls, gpio:calls())
+            end
+        ),
+        fixture("set_directions to input ends the drive and forgets the level", fun() ->
+            {ok, Handle} = gpio_exp_gpio:open(#{}),
+            Lines = lines_4051(),
+            {ok, State} = gpio_exp_hc40xx:init(env(Handle, Lines)),
+            {ok, State2} = gpio_exp_hc40xx:drive([2], 0, State),
+            {ok, State3} = gpio_exp_hc40xx:set_directions([2], input, State2),
+            %% Init made `common` an input, the drive made it an output, the end made it
+            %% an input again.
+            ?assertEqual(
+                [[Handle, 7, output], [Handle, 7, input]],
+                lists:nthtail(5, gpio:calls(set_direction))
+            ),
+            #{common := input, channel := 2} = State3,
+            false = is_map_key(level, State3),
+            %% The read cycle runs again: eight reads of `common`.
+            gpio_exp_hc40xx:levels(State3),
+            ?assertEqual([[Handle, 7] || _ <- lists:seq(1, 8)], gpio:calls(read)),
+            %% Input again: a read of every channel answers `input` and touches no line.
+            ?assertEqual(
+                {ok, lists:duplicate(8, input)}, gpio_exp_hc40xx:directions(State3)
+            )
+        end)
+    ].
+
+%% One channel connects to `common` at a time: an empty list, several pins and a pin out
+%% of range answer `{error, unsupported}` without touching a line.
+-spec drive_shapes_test_() -> [tuple()].
+drive_shapes_test_() ->
+    [
+        fixture("a drive or direction of more than one pin or none is unsupported", fun() ->
+            {ok, Handle} = gpio_exp_gpio:open(#{}),
+            Lines = lines_4051(),
+            {ok, State} = gpio_exp_hc40xx:init(env(Handle, Lines)),
+            Calls = gpio:calls(),
+            ?assertEqual({error, unsupported}, gpio_exp_hc40xx:drive([], 0, State)),
+            ?assertEqual({error, unsupported}, gpio_exp_hc40xx:drive([8], 0, State)),
+            ?assertEqual({error, unsupported}, gpio_exp_hc40xx:drive([1, 2], 0, State)),
+            ?assertEqual(
+                {error, unsupported}, gpio_exp_hc40xx:set_directions([1, 2], output, State)
+            ),
+            ?assertEqual({error, unsupported}, gpio_exp_hc40xx:drive([9], 1, State)),
             ?assertEqual(Calls, gpio:calls())
         end)
     ].
@@ -181,7 +368,24 @@ tree_test_() ->
                 [Handle] = gpio:opened(),
                 ok = gpio:put(Handle, 7, high),
                 ?assertEqual({ok, high}, gpio_exp:read(mux, 5)),
-                ?assertEqual(8, length(gpio:calls(read)))
+                ?assertEqual(8, length(gpio:calls(read))),
+                %% Driving through the mux: one pin per drive, the shadow answered while
+                %% the drive is on.
+                ok = gpio_exp:write(mux, 3, high),
+                ?assertEqual(
+                    {ok, [
+                        undefined,
+                        undefined,
+                        undefined,
+                        high,
+                        undefined,
+                        undefined,
+                        undefined,
+                        undefined
+                    ]},
+                    gpio_exp:read(mux)
+                ),
+                ?assertEqual({ok, output}, gpio_exp:get_direction(mux, 3))
             after
                 ok = gpio_exp:stop(Supervisor)
             end,

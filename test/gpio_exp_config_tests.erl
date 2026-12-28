@@ -657,6 +657,26 @@ registry_drivers_test_() ->
         end}
     ].
 
+-spec single_pin_drive_test_() -> [tuple()].
+single_pin_drive_test_() ->
+    [
+        {"single_pin_drive is true for the decoder and the two multiplexers", fun() ->
+            True = [Ic || Ic <- gpio_exp_config:ic_list(), gpio_exp_config:single_pin_drive(Ic)],
+            ?assertEqual([hc138, hc4051, hc4067], True)
+        end},
+        {"single_pin_drive is false for every other IC of ic_list", fun() ->
+            False = [
+                Ic
+             || Ic <- gpio_exp_config:ic_list(),
+                not gpio_exp_config:single_pin_drive(Ic)
+            ],
+            ?assertEqual(21, length(False)),
+            ?assertEqual(
+                gpio_exp_config:ic_list() -- [hc138, hc4051, hc4067], False
+            )
+        end}
+    ].
+
 %% @private
 %% One expander map that parses, for the error cases to hang other mistakes on.
 -spec expander_ok() -> map().

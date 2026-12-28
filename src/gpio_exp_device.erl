@@ -37,8 +37,8 @@ While the state is `unknown`, reading and driving still work: the driver answers
 can, and a level it cannot know is `unknown` per pin. A device whose driver never starts
 answers `{error, {unavailable, Why}}` instead.
 
-The device answers its expander's pin functions beside its pin count, from the
-configuration, in either state.
+The device answers its expander's IC atom and pin functions beside its pin count, from
+the configuration, in either state.
 
 This module is not intended for standalone use: it is started by `m:gpio_exp`, and
 callers talk to it through that module only.
@@ -156,6 +156,10 @@ tracked({call, From}, pin_functions, Data) ->
     {next_state, tracked, Data, [
         {reply, From, {ok, (Data#device.expander)#expander.functions}}
     ]};
+tracked({call, From}, ic, Data) ->
+    {next_state, tracked, Data, [
+        {reply, From, {ok, (Data#device.expander)#expander.ic}}
+    ]};
 tracked({call, From}, Request, Data) ->
     handle(Request, From, Data, tracked);
 tracked(info, {'EXIT', Parent, Reason}, Data) ->
@@ -182,6 +186,10 @@ unknown({call, From}, pin_count, Data) ->
 unknown({call, From}, pin_functions, Data) ->
     {next_state, unknown, Data, [
         {reply, From, {ok, (Data#device.expander)#expander.functions}}
+    ]};
+unknown({call, From}, ic, Data) ->
+    {next_state, unknown, Data, [
+        {reply, From, {ok, (Data#device.expander)#expander.ic}}
     ]};
 unknown({call, From}, Request, Data) ->
     handle(Request, From, Data, unknown);
