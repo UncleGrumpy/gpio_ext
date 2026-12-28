@@ -482,7 +482,8 @@ tree_test_() ->
                 try
                     ok = gpio_exp:write(t18_cam, 4, high),
                     {ok, high} = gpio_exp:read(t18_cam, 4),
-                    {error, {unavailable, _}} = gpio_exp:read(t18_lamps, 0),
+                    %% The hc595 driver starts without srclr, so its shadow is unknown.
+                    {ok, undefined} = gpio_exp:read(t18_lamps, 0),
                     [Gpio] = gpio:opened(),
                     [{_Bus, _, _}] = i2c:opened(),
                     %% The device record's expander carries the gpio handle.
