@@ -251,6 +251,11 @@ with the wiring and its sources.
 | `aw9523b_leds` | AW9523B | breakout, `16#58`, LEDs on P0 | GPIO drive only, LED mode not yet |
 | `ch32v003_cam` | CH32V003 | `waveshare_s3_cam`, `16#24` | the two named pins driven, `report/1` |
 | `ch422g_outputs` | CH422G | breakout, `16#24` | output pins driven, inputs read, pins 8..11 output-only |
+| `hc595_leds` | 74HC595 | breakout, two chained chips | `write/2` over 16 pins |
+| `hc164_leds` | 74HC164 | breakout | a pattern shifted by `write/3` |
+| `hc165_buttons` | 74HC165 | breakout, two chained chips | `read/1` of 16 inputs |
+| `hc4051_switch` | 74HC4051 | breakout on five GPIO lines | read cycle, then drive one channel and back |
+| `hc138_rows` | 74HC138 | breakout on three GPIO lines | the one low output walked over the eight |
 
 ## Including it in your application
 

@@ -58,9 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   documentation test that holds every module to a module doc and a doc string on every export
 - driving through the 74HC4051 and 74HC4067 - the MCU drives the common line, the selected
   channel carries it, one pin per drive
-- Examples under `examples/`, one per I2C driver family, each a rebar3 application that starts the
-  library, drives or reads its IC and prints, with the wiring and every configuration value
-  sourced in its README
+- Examples under `examples/`, one per driver family, each a rebar3 application that starts the
+  library, drives or reads its chip and prints, with the wiring and every line or configuration
+  value sourced in its README
 
 ### Changed
 - `write/2` and `set_direction/2` answer `{error, unsupported}` up front for the 74HC138 and the
