@@ -56,3 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - the eunit test suite, which runs on the host against the stand-ins `test/i2c.erl` and
   `test/gpio.erl`, with the
   documentation test that holds every module to a module doc and a doc string on every export
+- driving through the 74HC4051 and 74HC4067 - the MCU drives the common line, the selected
+  channel carries it, one pin per drive
+
+### Changed
+- `write/2` and `set_direction/2` answer `{error, unsupported}` up front for the 74HC138 and the
+  two multiplexers, whose single connected channel makes a whole-expander call impossible

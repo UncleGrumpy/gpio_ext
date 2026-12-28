@@ -46,7 +46,7 @@ take, and the `initial` bitmap for the ICs whose output state cannot be read bac
 its driver module through `driver/1`, one clause per module of `src/`: a module named as the value
 of a clause reaches the atoms chunk of the beam, which is what keeps it in a pruned AtomVM image.
 """.
--export([ic_list/0, parse/1]).
+-export([ic_list/0, parse/1, single_pin_drive/1]).
 -export_type([config/0, ic/0]).
 
 -include("gpio_exp.hrl").
@@ -80,6 +80,18 @@ Each is a valid `ic` of an expander's map and names one line of the registry of 
 -spec ic_list() -> [ic()].
 ic_list() ->
     lists:sort(maps:keys(registry())).
+
+-doc """
+Whether an IC takes one pin per drive.
+
+True for the 74HC138 and the two multiplexers, whose one connected channel makes a
+whole-expander drive impossible; `false` for every other IC. `write/2` and
+`set_direction/2` refuse such an IC up front, before any pin is driven.
+""".
+-spec single_pin_drive(Ic :: ic()) -> boolean().
+single_pin_drive(Ic) ->
+    {_Module, Defaults} = maps:get(Ic, registry()),
+    maps:get(single_pin_drive, Defaults, false).
 
 -doc """
 Validates the configuration map and returns it as the record the library works with.
@@ -733,7 +745,7 @@ valid_optional(Optional) ->
 %% are on every line, `chainable` says whether more than one chip is accepted, and the lines of a
 %% GPIO-driven IC name its required `lines` and its `optional_lines`. `address` is on the
 %% lines whose IC has a power-up address, `initial` on the lines whose IC cannot be read
-%% back.
+%% back. `single_pin_drive` marks an IC that takes one pin per drive.
 -spec registry() -> #{atom() => {module(), map()}}.
 registry() ->
     #{
@@ -832,6 +844,7 @@ registry() ->
                 pins => 8,
                 transport => gpio,
                 chainable => false,
+                single_pin_drive => true,
                 lines => [s0, s1, s2, enable, common]
             }
         },
@@ -841,12 +854,19 @@ registry() ->
                 pins => 16,
                 transport => gpio,
                 chainable => false,
+                single_pin_drive => true,
                 lines => [s0, s1, s2, s3, enable, common]
             }
         },
         hc138 => {
             driver(hc138),
-            #{pins => 8, transport => gpio, chainable => false, lines => [a, b, c]}
+            #{
+                pins => 8,
+                transport => gpio,
+                chainable => false,
+                single_pin_drive => true,
+                lines => [a, b, c]
+            }
         }
     }.
 

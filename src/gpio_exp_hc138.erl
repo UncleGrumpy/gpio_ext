@@ -30,8 +30,11 @@ pins are the board's business - tied for always-on use - and are not configurabl
 decoder is the smallest extension of the driver behaviour: `drive/3` of exactly one pin
 at level `0` selects that channel by putting the pin's three bits on the address lines,
 and every other drive shape answers `{error, unsupported}`, because the chip cannot make
-one output high alone nor two outputs low together. `write(Name, N, 0)` is the one
-meaningful drive; `write/2` cannot work, since its high group is driven first.
+one output high alone nor two outputs low together. `write(Name, N, low)` selects N: N
+is the one low output and the other seven are high, and writing another pin low raises N
+- the chip has no per-pin latch, the address lines pick the one low output. Raising N
+without lowering another pin needs an enable line, and the library does not configure
+the enable pins. `write/2` answers `{error, unsupported}` before anything is written.
 
 The levels are combinational: the selected pin is `0` and every other pin `1`, with no
 readback, and the shadow is the truth. A 74HC138 also scans keyboard matrices, where the
