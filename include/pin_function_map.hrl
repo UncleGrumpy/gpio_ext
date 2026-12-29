@@ -25,7 +25,7 @@
 %% expander has no address and is identified by its `name` atom. A pin's
 %% value is the atom naming what the pin does on the board; the atom `none`
 %% marks a pin the board wires to nothing; a pin no entry names is absent,
-%% and every lookup answers `unknown` for it.
+%% and every lookup answers `undefined` for it.
 %%
 %% Only boards that carry an expander with verified pin functions are here.
 %% Only facts verified in the cited source are here. Polarity is marked in

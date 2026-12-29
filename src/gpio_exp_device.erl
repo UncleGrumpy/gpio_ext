@@ -101,12 +101,12 @@ callback_mode() ->
 -doc """
 Starts the driver and picks the first state.
 
-The driver of an IC that holds its output state is read on start, so the device is
-`tracked` at once. The driver of an IC that cannot be read back leaves the device
-`unknown` until the first drive. A driver that does not start leaves the device `unknown`
-too, retrying every `retry_ms`. A driver module that lacks a callback of the behaviour is
-refused the same way, with `{bad_driver, Module, Missing}` as the reason. The device traps
-exits here, so that a supervisor's shutdown runs `terminate/3`.
+The driver of an IC that holds its output state is read on start, so the device is `tracked`
+at once. The driver of an IC that cannot be read back leaves the device `unknown` until the
+first drive. A driver that does not start leaves the device `unknown` too, retrying every
+`retry_ms`. A driver module that lacks a callback of the behaviour is refused the same way,
+with `{bad_driver, Module, Missing}` as the reason. The device traps exits here, so that a
+supervisor's shutdown runs `terminate/3`.
 """.
 -spec init(Expander :: #expander{}) ->
     {ok, tracked | unknown, #device{}}
