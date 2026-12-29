@@ -256,6 +256,26 @@ active level the driver cannot know yet is `undefined` in its place as well.
 Each state answer comes from the IC's registers where the IC can be read back, and from the
 tracked state of the device where it cannot; where neither knows, the answer is `undefined`.
 
+## Reports and pin functions
+
+`report/1` answers the state and function of every pin of one expander as a map keyed by pin, pin
+`0` to N - 1: each value is `#{state => S, function => F}`. It is a deliberate departure from the
+library's list convention and the one summary answer that is a map. `state` is the pin's actual
+level, the one `read/1` answers, `high`, `low` or `undefined` where the level cannot be known;
+`function` is the pin's function on the board, `none` where the board wires the pin to nothing,
+`undefined` where no pin function map names it. `function/1` and `function/2` answer the pin
+functions alone, as a list pin `0` first and as one entry: configuration knowledge, not bus
+state, so they answer while a driver has never started.
+
+## Boards
+
+The boards whose pin functions the library knows are `tab5`, `tlora_pager` and
+`waveshare_s3_cam`, the atoms `boards/0` lists; the maps are in `include/pin_function_map.hrl`
+of `m:gpio_exp_boards`. An application includes the header with
+`-include_lib("gpio_exp/include/pin_function_map.hrl")`, which resolves through the code path
+into the installed dependency; the bare `-include` form resolves only from this project's own
+directory.
+
 ## Errors
 
 | Term | From | Meaning |
@@ -287,7 +307,10 @@ nothing. A library has no application of its own; the application calls `start_l
 `start/0`.
 """.
 -export([
+    boards/0,
     digital_read/2,
+    function/1,
+    function/2,
     get_active/1,
     get_active/2,
     get_direction/1,
@@ -298,6 +321,7 @@ nothing. A library has no application of its own; the application calls `start_l
     init/1,
     read/1,
     read/2,
+    report/1,
     set_active/2,
     set_active/3,
     set_direction/2,
@@ -313,16 +337,22 @@ nothing. A library has no application of its own; the application calls `start_l
 ]).
 -export_type([
     active/0,
+    board/0,
     config/0,
     direction/0,
     expander_config/0,
+    function_name/0,
     i2c_bus/0,
     i2c_config/0,
     ic/0,
     level/0,
     name/0,
     pin/0,
-    pull/0
+    pin_function_key/0,
+    pin_function_map/0,
+    pin_state/0,
+    pull/0,
+    report/0
 ]).
 
 -doc """
@@ -467,6 +497,55 @@ a `t:i2c_bus/0`. `expanders` is the non-empty list of the expander maps, in star
 }.
 
 -doc """
+A board whose pin functions the library knows.
+
+One of the boards `boards/0` lists: `tab5`, `tlora_pager` or `waveshare_s3_cam`.
+""".
+-type board() :: atom().
+
+-doc """
+The function of one pin on a board or in a custom pin function map.
+
+A function name is an atom; `none` marks a pin wired to nothing and `undefined` answers a pin no
+map names.
+""".
+-type function_name() :: atom().
+
+-doc """
+The state and function of one pin, as `report/1` answers it.
+
+`state` is the pin's actual level, `high` or `low`, or `undefined` where the library cannot
+know it; `function` is the pin's function on the board, `none` where the board wires the pin to
+nothing, or `undefined` where no pin function map names it.
+""".
+-type pin_state() ::
+    #{state := level() | undefined, function := function_name() | undefined}.
+
+-doc """
+The state and function of every pin of one expander, keyed by pin.
+
+A map from pin number to `t:pin_state/0`, pin `0` to N - 1. It is the one summary answer that
+is a map, not a list.
+""".
+-type report() :: #{pin() => pin_state()}.
+
+-doc """
+The identity of an expander in a pin function map.
+
+An I2C expander is identified by its `t:ic/0` and 7-bit address, `{Ic, Address}`; a GPIO-driven
+expander by its `t:name/0` atom.
+""".
+-type pin_function_key() :: {ic(), 0..127} | atom().
+
+-doc """
+The pin functions of the expanders of a board or a custom map.
+
+A map from `t:pin_function_key/0` to a sparse map of pin number to function name; a pin absent
+from a pin map answers `undefined`.
+""".
+-type pin_function_map() :: #{pin_function_key() => #{pin() => function_name()}}.
+
+-doc """
 The entrypoint of the packed image; a library starts nothing and answers `ok`.
 
 Packbeam starts the entry module with `start/0`. An application calls `start_link/1` from its own
@@ -485,6 +564,17 @@ Each atom is a valid `ic` of an expander's map and names one line of the registr
 -spec ic_list() -> [ic()].
 ic_list() ->
     gpio_exp_config:ic_list().
+
+-doc """
+The boards whose pin functions the library knows, sorted.
+
+Each is a valid `t:board/0` of a configuration map; a configuration naming any other atom is
+refused with `{error, {unknown_board, Board}}` at start. The three boards are `tab5`,
+`tlora_pager` and `waveshare_s3_cam`, and the list is what `m:gpio_exp_boards` holds.
+""".
+-spec boards() -> [board()].
+boards() ->
+    gpio_exp_boards:boards().
 
 -doc """
 Starts the tree of the configuration, unlinked and unsupervised.
@@ -916,6 +1006,86 @@ set_active(Name, Levels) ->
     end.
 
 -doc """
+Reports the state and function of every pin of one expander, keyed by pin.
+
+Arity 1 is one expander. The answer `{ok, Report}` is a map from pin number to
+`#{state => S, function => F}` for pin `0` to N - 1: `state` is the pin's actual level, from
+the same source as `read/1` - the IC's input register where the IC can be read back, and the
+tracked state where it cannot - and is `undefined` where the level cannot be known;
+`function` is the pin's function on the board, `none` where the board wires the pin to
+nothing, and `undefined` where no pin function map names it. `report/1` is the one summary
+answer that is a map, a deliberate departure from the library's list convention. The errors
+are those of `read/1` and `function/1`: `{error, not_started}`, `{error, timeout}`, `{error,
+{unavailable, Why}}`, the error of the I2C transfer, or an error of the pin function map.
+""".
+-spec report(Name :: name()) -> {ok, report()} | {error, term()}.
+report(Name) ->
+    case read(Name) of
+        {ok, Levels} ->
+            case function(Name) of
+                {ok, Functions} -> {ok, zip_report(Levels, Functions)};
+                {error, _} = Error -> Error
+            end;
+        {error, _} = Error ->
+            Error
+    end.
+
+-doc """
+Answers the function of every pin of an expander, pin 0 first.
+
+Arity 1 is the whole expander, a list with one entry per pin, the same list shape as `read/1`,
+`get_direction/1`, `get_pull/1` and `get_active/1`; arity 2 is one pin. The answer is
+configuration knowledge, not bus state: it comes from the expander's pin function map, merged
+from the board's and the configuration's `pin_functions`, and both requests answer while the
+driver has never started. An entry is the pin's function name, `none` where the map names the
+pin wired to nothing, or `undefined` where no map names it. The errors are `{error, not_started}`,
+`{error,
+timeout}` and `{error, {unavailable, Why}}`.
+""".
+-spec function(Name :: name()) ->
+    {ok, [function_name() | undefined]} | {error, term()}.
+function(Name) ->
+    case pin_count(Name) of
+        {ok, Pins} ->
+            case call(Name, pin_functions) of
+                {ok, Sparse} -> {ok, fill_functions(Sparse, Pins)};
+                {error, _} = Error -> Error
+            end;
+        {error, _} = Error ->
+            Error
+    end.
+
+-doc """
+Answers the function of one pin.
+
+Arity 2 is one pin, arity 1 the whole expander. The answer is configuration knowledge, not bus
+state, and both requests answer while the driver has never started: `{ok, F}` is the pin's
+function name, `{ok, none}` for a pin wired to nothing, and `{ok, undefined}` where no pin
+function map names it. A `Pin` that is not a non-negative integer is refused with `{error,
+{invalid_value, pin, Pin}}` before the device is contacted, and one beyond the IC's pins with
+the same term after. The errors are those three.
+""".
+-spec function(Name :: name(), Pin :: pin()) ->
+    {ok, function_name() | undefined} | {error, term()}.
+function(Name, Pin) when is_integer(Pin), Pin >= 0 ->
+    case pin_count(Name) of
+        {ok, Pins} ->
+            case pin_ok(Pin, Pins) of
+                ok ->
+                    case call(Name, pin_functions) of
+                        {ok, Sparse} -> {ok, maps:get(Pin, Sparse, undefined)};
+                        {error, _} = Error -> Error
+                    end;
+                {error, _} = Error ->
+                    Error
+            end;
+        {error, _} = Error ->
+            Error
+    end;
+function(_Name, Pin) ->
+    {error, {invalid_value, pin, Pin}}.
+
+-doc """
 Starts the transport owner and builds the children of the devices.
 
 The supervisor calls it with the configuration `start_link/1` gave it and the pid of the
@@ -978,6 +1148,42 @@ pin_of(Values, Pin) when is_list(Values) ->
     end;
 pin_of(_Other, Pin) ->
     {error, {invalid_value, pin, Pin}}.
+
+%% Zips the levels of read/1 and the functions of function/1 into the map report/1 answers.
+-spec zip_report([level() | undefined], [function_name() | undefined]) -> report().
+zip_report(Levels, Functions) ->
+    zip_report(Levels, Functions, 0, #{}).
+
+-spec zip_report(
+    [level() | undefined],
+    [function_name() | undefined],
+    pin(),
+    report()
+) -> report().
+zip_report([], [], _Pin, Acc) ->
+    Acc;
+zip_report([State | States], [Function | Functions], Pin, Acc) ->
+    zip_report(States, Functions, Pin + 1, Acc#{
+        Pin => #{state => State, function => Function}
+    }).
+
+%% One function per pin, pin 0 first: the function the sparse map names, none where the map
+%% names none, and undefined where the map names no pin.
+-spec fill_functions(#{pin() => function_name()}, pos_integer()) ->
+    [function_name() | undefined].
+fill_functions(Sparse, Pins) ->
+    fill_functions(Sparse, 0, Pins, []).
+
+-spec fill_functions(
+    #{pin() => function_name()},
+    pin(),
+    pos_integer(),
+    [function_name() | undefined]
+) -> [function_name() | undefined].
+fill_functions(_Sparse, Pin, Pins, Acc) when Pin >= Pins ->
+    lists:reverse(Acc);
+fill_functions(Sparse, Pin, Pins, Acc) ->
+    fill_functions(Sparse, Pin + 1, Pins, [maps:get(Pin, Sparse, undefined) | Acc]).
 
 %% The pin count of a device's IC, which the device answers in either state.
 -spec pin_count(name()) -> {ok, pos_integer()} | {error, term()}.

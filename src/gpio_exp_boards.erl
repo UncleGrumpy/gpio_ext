@@ -29,33 +29,15 @@ with the source of every board's facts beside it. Three boards have a map: `tab5
 `tlora_pager` and `waveshare_s3_cam`.
 """.
 -export([boards/0, map/1]).
--export_type([board/0, pin_function_map/0]).
 
 -include("pin_function_map.hrl").
 
 -doc """
-A board whose pin functions `gpio_exp` knows.
-
-One of the boards `boards/0` lists.
-""".
--type board() :: atom().
-
--doc """
-The pin functions of the expanders of a board.
-
-A map from expander identity to the functions of its pins. An I2C expander is identified by its
-`ic` atom and the 7-bit address it answers at, `{IC, Address}`; a GPIO-driven expander by its
-`name` atom. A pin map goes from pin number to the atom naming what the pin does on the board;
-`none` marks a pin wired to nothing, and a pin no entry names is absent.
-""".
--type pin_function_map() :: #{{atom(), 0..127} | atom() => #{non_neg_integer() => atom()}}.
-
--doc """
 The boards whose pin functions `gpio_exp` knows, sorted.
 
-Each is a valid board for `map/1`.
+Each is a valid `gpio_exp:board()` for `map/1`.
 """.
--spec boards() -> [board()].
+-spec boards() -> [gpio_exp:board()].
 boards() ->
     [tab5, tlora_pager, waveshare_s3_cam].
 
@@ -64,7 +46,8 @@ The pin function map of a board.
 
 `{error, {unknown_board, Board}}` when the atom is not one of the boards `boards/0` lists.
 """.
--spec map(Board :: board()) -> {ok, pin_function_map()} | {error, {unknown_board, atom()}}.
+-spec map(Board :: gpio_exp:board()) ->
+    {ok, gpio_exp:pin_function_map()} | {error, {unknown_board, atom()}}.
 map(Board) ->
     case lists:member(Board, boards()) of
         true -> {ok, board_map(Board)};
@@ -73,7 +56,7 @@ map(Board) ->
 
 %% The map of one board, one clause per board; each clause names its macro so the atoms
 %% of the maps stay in the beam.
--spec board_map(Board :: board()) -> pin_function_map().
+-spec board_map(Board :: gpio_exp:board()) -> gpio_exp:pin_function_map().
 board_map(tab5) -> ?PIN_FUNCTIONS_TAB5;
 board_map(tlora_pager) -> ?PIN_FUNCTIONS_TLORA_PAGER;
 board_map(waveshare_s3_cam) -> ?PIN_FUNCTIONS_WAVESHARE_S3_CAM.
