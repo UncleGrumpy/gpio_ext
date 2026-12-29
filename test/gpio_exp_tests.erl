@@ -546,6 +546,10 @@ ic_list_test() ->
     ?assertEqual(Ics, gpio_exp:ic_list()),
     ?assertEqual(lists:sort(Ics), gpio_exp:ic_list()).
 
+-spec boards_test() -> ok.
+boards_test() ->
+    ?assertEqual([tab5, tlora_pager, waveshare_s3_cam], gpio_exp:boards()).
+
 -spec digital_read_test_() -> [tuple()].
 digital_read_test_() ->
     gpio_exp_test:with_doubles([
@@ -871,6 +875,163 @@ values_test_() ->
         end}
     ]).
 
+-spec function_test_() -> [tuple()].
+function_test_() ->
+    gpio_exp_test:with_doubles([
+        {"function/1 answers the board's pin functions as a list pin 0 first", fun(
+            {_Variant, Params}
+        ) ->
+            Expanders = [#{ic => ch32v003, name => f1_cam, address => 16#24}],
+            {ok, Supervisor} = gpio_exp:start_link(
+                #{i2c => Params, board => waveshare_s3_cam, expanders => Expanders}
+            ),
+            try
+                {ok, Functions} = gpio_exp:function(f1_cam),
+                ?assertEqual(
+                    [
+                        undefined,
+                        undefined,
+                        undefined,
+                        undefined,
+                        amp_enable,
+                        undefined,
+                        audio_power,
+                        undefined
+                    ],
+                    Functions
+                ),
+                {ok, amp_enable} = gpio_exp:function(f1_cam, 4),
+                {ok, audio_power} = gpio_exp:function(f1_cam, 6),
+                {ok, undefined} = gpio_exp:function(f1_cam, 0)
+            after
+                ok = gpio_exp:stop(Supervisor)
+            end
+        end},
+        {"a pin wired to nothing answers none in the list, report/1 and function/2", fun(
+            {_Variant, Params}
+        ) ->
+            Expanders = [
+                #{ic => pi4ioe5v6408, name => f2_io, address => 16#43},
+                #{ic => pi4ioe5v6408, name => f2_power, address => 16#44}
+            ],
+            {ok, Supervisor} = gpio_exp:start_link(
+                #{i2c => Params, board => tab5, expanders => Expanders}
+            ),
+            try
+                {ok, none} = gpio_exp:function(f2_io, 3),
+                {ok, Functions} = gpio_exp:function(f2_io),
+                ?assertEqual(none, lists:nth(4, Functions)),
+                ?assertEqual(wifi_antenna_select, lists:nth(1, Functions)),
+                {ok, headphone_detect} = gpio_exp:function(f2_io, 7),
+                {ok, Report} = gpio_exp:report(f2_io),
+                ?assertMatch(#{state := _, function := none}, maps:get(3, Report)),
+                ?assertMatch(
+                    #{state := _, function := wifi_antenna_select}, maps:get(0, Report)
+                )
+            after
+                ok = gpio_exp:stop(Supervisor)
+            end
+        end},
+        {"function/2 refuses a non-integer pin before the device and an out-of-range pin after",
+            fun(
+                {_Variant, Params}
+            ) ->
+                Expanders = [#{ic => pi4ioe5v6408, name => f3_io, address => 16#43}],
+                {ok, Supervisor} = gpio_exp:start_link(config(Expanders, Params)),
+                try
+                    Calls = i2c:calls(),
+                    {error, {invalid_value, pin, x}} = gpio_exp:function(f3_io, x),
+                    {error, {invalid_value, pin, -1}} = gpio_exp:function(f3_io, -1),
+                    Calls = i2c:calls(),
+                    {error, {invalid_value, pin, 8}} = gpio_exp:function(f3_io, 8),
+                    {ok, undefined} = gpio_exp:function(f3_io, 7)
+                after
+                    ok = gpio_exp:stop(Supervisor)
+                end
+            end},
+        {"a custom pin function wins over the board map per pin", fun({_Variant, Params}) ->
+            Expanders = [#{ic => ch32v003, name => f4_cam, address => 16#24}],
+            {ok, Supervisor} = gpio_exp:start_link(#{
+                i2c => Params,
+                board => waveshare_s3_cam,
+                pin_functions => #{{ch32v003, 16#24} => #{4 => custom_amp_enable}},
+                expanders => Expanders
+            }),
+            try
+                {ok, custom_amp_enable} = gpio_exp:function(f4_cam, 4),
+                {ok, audio_power} = gpio_exp:function(f4_cam, 6)
+            after
+                ok = gpio_exp:stop(Supervisor)
+            end
+        end}
+    ]).
+
+-spec report_test_() -> [tuple()].
+report_test_() ->
+    gpio_exp_test:with_doubles([
+        {"report/1 answers a map keyed by pin with each pin's state and function", fun(
+            {_Variant, Params}
+        ) ->
+            Expanders = [#{ic => ch32v003, name => r1_cam, address => 16#24}],
+            {ok, Supervisor} = gpio_exp:start_link(
+                #{i2c => Params, board => waveshare_s3_cam, expanders => Expanders}
+            ),
+            try
+                {ok, Report} = gpio_exp:report(r1_cam),
+                ?assertEqual(lists:seq(0, 7), lists:sort(maps:keys(Report))),
+                ?assertMatch(#{state := _, function := amp_enable}, maps:get(4, Report)),
+                ?assertMatch(#{state := _, function := audio_power}, maps:get(6, Report)),
+                ?assertMatch(#{state := _, function := undefined}, maps:get(0, Report)),
+                {ok, Levels} = gpio_exp:read(r1_cam),
+                [
+                    begin
+                        State = maps:get(state, maps:get(Pin, Report)),
+                        ?assertEqual(lists:nth(Pin + 1, Levels), State)
+                    end
+                 || Pin <- lists:seq(0, 7)
+                ],
+                ok
+            after
+                ok = gpio_exp:stop(Supervisor)
+            end
+        end},
+        {"report/1 shows the shadow's levels of an hc595 driven once", fun() ->
+            gpio:reset(),
+            gpio:on_close(self()),
+            Expanders = [
+                #{
+                    ic => hc595,
+                    name => r3_lamps,
+                    lines => #{ser => 13, srclk => 12, rclk => 14, srclr => 11}
+                }
+            ],
+            try
+                {ok, Supervisor} = gpio_exp:start_link(#{
+                    gpio => #{}, expanders => Expanders
+                }),
+                try
+                    ok = gpio_exp:write(r3_lamps, 3, high),
+                    {ok, Report} = gpio_exp:report(r3_lamps),
+                    ?assertEqual(lists:seq(0, 7), lists:sort(maps:keys(Report))),
+                    [
+                        ?assertMatch(
+                            #{state := Expected, function := undefined},
+                            maps:get(Pin, Report)
+                        )
+                     || Pin <- lists:seq(0, 7),
+                        Expected <- [expected_level(Pin)]
+                    ],
+                    ok
+                after
+                    ok = gpio_exp:stop(Supervisor)
+                end,
+                ok = wait_gpio_closed()
+            after
+                delete_gpio_table()
+            end
+        end}
+    ]).
+
 %%%=============================================================================
 %%% Internal private functions
 %%%=============================================================================
@@ -934,6 +1095,14 @@ await_downs([Ref | Rest]) ->
     after 5000 ->
         erlang:error(stop_timeout)
     end.
+
+%% @private
+%% The level a report of the hc595 shows for a pin after pin 3 was driven high.
+-spec expected_level(non_neg_integer()) -> high | low.
+expected_level(3) ->
+    high;
+expected_level(_Pin) ->
+    low.
 
 %% @private
 %% The pid a restart registered under `Name`: the old device's 'DOWN' proves the kill
