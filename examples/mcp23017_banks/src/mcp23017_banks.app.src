@@ -18,8 +18,8 @@
 %% SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
 %%
 
-{application, avm_io_expander, [
-    {description, "An AtomVM application"},
+{application, mcp23017_banks, [
+    {description, "MCP23017 output bank and pulled-up input bank"},
     {vsn, "0.1.0"},
     {registered, []},
     {applications, [

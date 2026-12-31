@@ -1,0 +1,105 @@
+#
+#  Copyright 2026 Winford (Uncle Grumpy) <winford@object.stream>
+#
+#  SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
+#
+
+name: Build and Test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: "ubuntu-24.04"
+    strategy:
+      fail-fast: false
+      matrix:
+        otp: ["27", "28", "29", "master"]
+        include:
+          - otp: "27"
+            rebar3: "3.27.3"
+          - otp: "28"
+            rebar3: "3.27.3"
+          - otp: "29"
+            rebar3: "3.28.1"
+          - otp: "master"
+            rebar3: "3.28.1"
+    permissions:
+      contents: read
+    steps:
+
+    - name: "Setup BEAM"
+      id: beam-setup
+      uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124
+      with:
+        otp-version: ${{ matrix.otp }}
+        rebar3-version: ${{matrix.rebar3}}
+
+    - name: "System info"
+      run: |
+        echo "**uname:**"
+        uname -a
+        echo "**OTP version:**"
+        cat "$(dirname "$(which erlc)")/../releases/RELEASES" || true
+
+    - name: "Checkout repo"
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+    - name: "Restore rebar3 dialyzer and test-coverage cache"
+      id: dialyzer_test-cover_cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      env:
+        cache-name: rebar3
+      with:
+        path: |
+          ~/.cache/rebar3
+          _build
+        key: ci-${{runner.os}}-${{env.cache-name}}-otp_${{matrix.otp}}-rebar_${{matrix.rebar3}}-${{hashFiles('rebar.config')}}
+
+    # Build
+    - name: "Build Library"
+      run: |
+        rebar3 atomvm packbeam
+
+    # Build Docs
+    - name: "Build Documentation"
+      run: |
+        rebar3 as doc ex_doc
+
+    # Test
+    - name: "Run Tests"
+      run: |
+        rebar3 eunit && rebar3 cover
+
+  dialyzer:
+    runs-on: "ubuntu-24.04"
+    permissions:
+      contents: read
+    steps:
+
+    - name: "Setup BEAM"
+      uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124
+      with:
+        otp-version: "29"
+        rebar3-version: "3.28.1"
+
+    - name: "Checkout repo"
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+    - name: "Restore rebar3 dialyzer cache"
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/.cache/rebar3
+          _build
+        key: ci-${{runner.os}}-dialyzer-otp_29-rebar_3.28.1-${{hashFiles('rebar.config')}}
+
+    - name: "Check with dialyzer"
+      run: rebar3 atomvm dialyzer
